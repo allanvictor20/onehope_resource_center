@@ -56,3 +56,23 @@ def is_junk_file(name: str) -> bool:
     base = fix_mojibake(name or "").strip().rsplit("/", 1)[-1].lower()
     base = re.sub(r"^[^\w.~]+", "", base)     # strip 📄 markers but keep a leading dot
     return base in _JUNK_NAMES or base.startswith("._") or base.startswith("~$")
+
+
+_EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]{2,5}$")
+
+
+def searchable_title(file_name: str) -> str:
+    """A title as search should see it: the file extension removed and
+    run-together words split, so "CatalyzeExpressionVDSApril2025.pdf" can be
+    found by "catalyze" or "April". The original spelling is kept too when it
+    differs, so names like "1for50" still match as typed. (Postgres would
+    otherwise read "Distribution Form.pdf" as the words "distribution" and
+    "form.pdf".) Only search uses this; people still see display_name()."""
+    base = _EXTENSION_RE.sub("", display_name(file_name)).strip()
+    split = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", base)                  # catalyzeExpression
+    split = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", split)            # VDSApril → VDS April
+    split = re.sub(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])", " ", split)  # April2025
+    split = " ".join(re.sub(r"[_\-./\\]+", " ", split).split())
+    if split.lower() == base.lower():
+        return split
+    return f"{split} {base}".strip()

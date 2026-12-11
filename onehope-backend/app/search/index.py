@@ -32,7 +32,7 @@ from typing import Iterable
 import numpy as np
 
 from app.core.chunking import _chunk_ranges
-from app.core.text import display_name, doc_key, fix_mojibake
+from app.core.text import doc_key, fix_mojibake, searchable_title
 from app.search.ranking import TOP_K_CHUNKS, select_results
 from app.search.tokens import STOP_WORDS, _TOKEN_RE, _strip_accents, tokenize
 
@@ -150,8 +150,7 @@ class SearchIndex:
             if not words:
                 continue
             name = fix_mojibake(doc.get("name") or doc.get("file_name") or "Unknown")
-            title = display_name(name)
-            title_tokens = tokenize(title)
+            title_tokens = tokenize(searchable_title(name))
             d = len(self.doc_texts)
             normalised = " ".join(words)
             encoded = normalised.encode("utf-8")

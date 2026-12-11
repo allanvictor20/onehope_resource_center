@@ -66,9 +66,14 @@ def can_skip(previous: dict, fingerprint: str, full: bool, now: Optional[datetim
     return True
 
 
+# Bump when the way passages are prepared for search changes, so the next run
+# reaches the database and updates them even if Drive itself is unchanged.
+SEARCH_FORMAT = "2"     # 2: searchable titles (extension removed, joined words split)
+
+
 def _settings_marker(settings: Settings) -> str:
     """Settings that change what gets stored; changing one forces a real run."""
-    return f"{settings.embeddings}|{settings.embedding_model}|{settings.max_file_mb}"
+    return f"{SEARCH_FORMAT}|{settings.embeddings}|{settings.embedding_model}|{settings.max_file_mb}"
 
 
 def main(argv=None, settings: Optional[Settings] = None) -> int:
