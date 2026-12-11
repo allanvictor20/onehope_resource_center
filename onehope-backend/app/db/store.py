@@ -1,12 +1,12 @@
 """
-doc_store.py
-────────────
+app/db/store.py
+───────────────
 Durable storage for the documents synced from Google Drive.
 
-One table holds every file found in the Drive folder — its metadata, and the
-extracted text for files we can read. The search index is rebuilt in memory
-from this table, so nothing has to be committed to the repository and a
-server restart only takes a few seconds to be ready again.
+The documents table holds every file found in the Drive folder — its
+metadata, and the extracted text for files we can read. The chunks table
+holds the same text cut into passages for search. Tables are created and
+updated by the migrations (app/db/migrate.py) when the store is opened.
 
 DATABASE_URL picks the database:
   • unset             → a local SQLite file (fine for development; on Render's
@@ -14,19 +14,22 @@ DATABASE_URL picks the database:
   • postgresql://...  → a hosted Postgres such as Neon or Supabase (production)
 """
 
-import os
 import logging
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 
-from sqlalchemy import (
-    Column, DateTime, Integer, MetaData, String, Table, Text,
-    create_engine, delete, func, insert, select, update,
-)
+from sqlalchemy import create_engine, delete, func, insert, select, update
+
+from app.config import BACKEND_DIR, get_settings
+from app.core.chunking import chunk_sections
+from app.core.text import display_name
+from app.db.migrate import upgrade_database
+from app.db.schema import chunks, documents, sync_state
+from app.search.tokens import tokenize
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_SQLITE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resource_store.db")
+DEFAULT_SQLITE_PATH = str(BACKEND_DIR / "resource_store.db")
 
 # status values
 INDEXED = "indexed"          # text extracted and searchable
@@ -35,30 +38,6 @@ UNSUPPORTED = "unsupported"  # file type we can't read
 TOO_LARGE = "too_large"      # over MAX_FILE_MB
 EMPTY = "empty"              # readable, but no text (e.g. scanned PDF)
 ERROR = "error"              # extraction failed
-
-metadata = MetaData()
-
-documents = Table(
-    "documents", metadata,
-    Column("file_id", String(128), primary_key=True),
-    Column("name", Text, nullable=False),
-    Column("folder", Text, nullable=False, default="General"),
-    Column("drive_url", Text, nullable=False),
-    Column("mime_type", String(255), nullable=False, default=""),
-    Column("modified_time", String(64), nullable=False, default=""),
-    Column("size_bytes", Integer, nullable=True),
-    Column("status", String(32), nullable=False),
-    Column("error", Text, nullable=True),
-    Column("text", Text, nullable=True),
-    Column("synced_at", DateTime(timezone=True), nullable=False),
-)
-
-sync_state = Table(
-    "sync_state", metadata,
-    Column("key", String(64), primary_key=True),
-    Column("value", Text, nullable=True),
-)
-
 
 def normalise_database_url(url: str) -> str:
     """Accepts the connection strings Neon/Supabase hand out and points
@@ -79,7 +58,7 @@ def _clean_text(value: Optional[str]) -> Optional[str]:
 
 class DocStore:
     def __init__(self, url: Optional[str] = None):
-        self.url = normalise_database_url(url if url is not None else os.environ.get("DATABASE_URL", ""))
+        self.url = normalise_database_url(url if url is not None else get_settings().database_url)
         self.is_sqlite = self.url.startswith("sqlite")
         kwargs = {"future": True}
         if self.is_sqlite:
@@ -88,7 +67,7 @@ class DocStore:
             # Neon/Supabase close idle connections; check before use.
             kwargs.update(pool_pre_ping=True, pool_recycle=300, pool_size=3, max_overflow=2)
         self.engine = create_engine(self.url, **kwargs)
-        metadata.create_all(self.engine)
+        upgrade_database(self.engine)
         # This process is the only writer, so the file list can be cached in
         # memory. A sync where nothing changed then never touches the database,
         # which lets a free Neon/Supabase database sleep between changes.
@@ -121,7 +100,9 @@ class DocStore:
             "text": _clean_text(doc.get("text")),
             "synced_at": datetime.now(timezone.utc),
         }
-        # Portable upsert (works the same on SQLite and Postgres).
+        passages = _passages_for(doc, row) if row["status"] == INDEXED and row["text"] else []
+        # Portable upsert (works the same on SQLite and Postgres). The
+        # document and its passages change together in one transaction.
         with self.engine.begin() as conn:
             exists = conn.execute(
                 select(documents.c.file_id).where(documents.c.file_id == row["file_id"])
@@ -130,6 +111,9 @@ class DocStore:
                 conn.execute(update(documents).where(documents.c.file_id == row["file_id"]).values(**row))
             else:
                 conn.execute(insert(documents).values(**row))
+            conn.execute(delete(chunks).where(chunks.c.file_id == row["file_id"]))
+            if passages:
+                conn.execute(insert(chunks), passages)
         if self._snapshot is not None:
             self._snapshot[row["file_id"]] = {k: row[k] for k in self._SNAPSHOT_KEYS}
 
@@ -138,6 +122,8 @@ class DocStore:
         with self.engine.begin() as conn:
             conn.execute(update(documents).where(documents.c.file_id == file_id)
                          .values(name=_clean_text(name), folder=_clean_text(folder), drive_url=drive_url))
+            conn.execute(update(chunks).where(chunks.c.file_id == file_id)
+                         .values(title=display_name(_clean_text(name))))
         if self._snapshot is not None and file_id in self._snapshot:
             self._snapshot[file_id].update(name=_clean_text(name), folder=_clean_text(folder), drive_url=drive_url)
 
@@ -146,11 +132,20 @@ class DocStore:
         if not ids:
             return 0
         with self.engine.begin() as conn:
+            # SQLite doesn't enforce the cascade by default, so passages are
+            # removed explicitly.
+            conn.execute(delete(chunks).where(chunks.c.file_id.in_(ids)))
             removed = conn.execute(delete(documents).where(documents.c.file_id.in_(ids))).rowcount
         if self._snapshot is not None:
             for fid in ids:
                 self._snapshot.pop(fid, None)
         return removed
+
+    def metadata(self) -> list:
+        """Every stored file without its text, for the catalogue."""
+        cols = [c for c in documents.c if c.name != "text"]
+        with self.engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(select(*cols).order_by(documents.c.name))]
 
     def all_documents(self) -> list:
         """Every stored file, with text, as plain dicts."""
@@ -188,6 +183,56 @@ class DocStore:
             return [{**dict(r._mapping), "synced_at": r.synced_at.isoformat() if r.synced_at else None}
                     for r in rows]
 
+    # ── passages ──────────────────────────────────────────────────────────────
+
+    def backfill_chunks(self) -> int:
+        """Creates passages for searchable documents that have none — documents
+        stored before the chunks table existed. Returns how many documents
+        were filled in. Cheap when there is nothing to do."""
+        has_chunks = select(chunks.c.file_id).where(chunks.c.file_id == documents.c.file_id).exists()
+        with self.engine.connect() as conn:
+            ids = [r.file_id for r in conn.execute(
+                select(documents.c.file_id).where(documents.c.status == INDEXED, ~has_chunks))]
+        for file_id in ids:
+            with self.engine.begin() as conn:
+                doc = conn.execute(select(documents.c.file_id, documents.c.name, documents.c.text)
+                                   .where(documents.c.file_id == file_id)).first()
+                if not doc or not doc.text:
+                    continue
+                passages = _passages_for({}, {"file_id": doc.file_id, "name": doc.name, "text": doc.text})
+                conn.execute(delete(chunks).where(chunks.c.file_id == file_id))
+                if passages:
+                    conn.execute(insert(chunks), passages)
+        if ids:
+            logger.info(f"Created passages for {len(ids)} documents stored before passages existed")
+        return len(ids)
+
+    def chunk_count(self) -> int:
+        with self.engine.connect() as conn:
+            return conn.execute(select(func.count()).select_from(chunks)).scalar_one()
+
+    def iter_chunk_texts(self, batch: int = 500):
+        """Yields every passage's text, a batch at a time (for the vocabulary)."""
+        last = 0
+        while True:
+            with self.engine.connect() as conn:
+                rows = conn.execute(select(chunks.c.id, chunks.c.title, chunks.c.text)
+                                    .where(chunks.c.id > last).order_by(chunks.c.id).limit(batch)).all()
+            if not rows:
+                return
+            for r in rows:
+                yield f"{r.title} {r.text}"
+            last = rows[-1].id
+
+    def build_vocabulary(self) -> list:
+        """Every distinct word (4+ letters) in the passages, for the typo
+        corrector. Kept in sync_state so the web server can load it without
+        reading all the text."""
+        words = set()
+        for text in self.iter_chunk_texts():
+            words.update(t for t in tokenize(text) if len(t) >= 4 and t.isalpha())
+        return sorted(words)
+
     # ── sync state ────────────────────────────────────────────────────────────
 
     def get_state(self, key: str) -> Optional[str]:
@@ -201,3 +246,14 @@ class DocStore:
                 conn.execute(update(sync_state).where(sync_state.c.key == key).values(value=value))
             else:
                 conn.execute(insert(sync_state).values(key=key, value=value))
+
+
+def _passages_for(doc: dict, row: dict) -> list:
+    """Rows for the chunks table. Uses the extractor's sections (pages,
+    slides) when the caller has them, otherwise the plain text."""
+    sections = doc.get("sections") or [(None, row["text"])]
+    sections = [(label, _clean_text(text)) for label, text in sections]
+    title = display_name(row["name"])
+    return [{"file_id": row["file_id"], "ordinal": p["ordinal"], "title": title,
+             "location": p["location"], "text": p["text"]}
+            for p in chunk_sections(sections) if p["text"].strip()]

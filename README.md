@@ -1,38 +1,78 @@
 # OneHope Resource Centre
 
-AI-powered resource assistant for OneHope Uganda.
-Built with FastAPI (Python), Google Drive, a Postgres document store, TF-IDF search and Groq-hosted LLMs.
+AI-powered resource assistant for OneHope Uganda. Staff ask questions in a chat; the
+assistant answers from the documents in the OneHope Google Drive folder and links to them.
+
+Built with FastAPI (Python), Google Drive, Postgres, and AI models hosted by Groq.
 
 **Adding a resource = putting the file in the OneHope Drive folder.** Within about ten
-minutes the assistant can answer questions from it. Edits and deletions are picked up
-the same way. Nobody runs an indexer or commits anything.
+to fifteen minutes the assistant can answer questions from it. Edits and deletions are
+picked up the same way. Nobody runs an indexer or commits anything.
 
 ---
 
 ## How it works
 
 ```
-                 every 10 min (and on startup)
-Google Drive folder ──────────────────────────────► Drive sync
-  (+ subfolders)       list files (cheap, no downloads)   │
-                       read only new / changed files       │ store text + metadata
-                       drop deleted files                  ▼
-                                                     Postgres (Neon / Supabase)
-                                                           │ rebuilt in memory
-                                                           ▼ when something changes
-User question ──► POST /chat ──► search passages + catalogue ──► Groq LLM ──► answer + source links
+Google Drive folder ──► Drive sync ──► Postgres (Neon) ◄── Web API (Render) ◄── Chat page
+   (+ subfolders)      new/changed     documents, passages,     │   ▲
+                       files only      embeddings, chats        ▼   │
+                                                              Groq AI models
 ```
 
-- **Sync** (`drive_sync.py`): lists the folder tree; compares it with what's stored;
-  downloads only what changed. When nothing changed it doesn't even touch the database,
-  so a free database can sleep. New uploads are processed first.
-- **Store** (`doc_store.py`): one row per Drive file with its extracted text. Survives
-  restarts and redeploys, so the server is ready again in seconds.
-- **Search** (`search.py`): passages of every document (typo-tolerant), plus a title
-  catalogue of every file — including videos and images, which have no text.
-- **Optional sheet**: if `SHEET_CSV_URL` is set, extra columns from the resource sheet
-  (language, audience…) are attached to matching files to improve search. The sheet is
-  no longer needed for anything to appear.
+1. **Sync** lists the Drive folder, downloads only new or changed files, extracts their
+   text page by page (or slide by slide) and stores it, cut into ~300-word **passages**
+   that remember which pages they came from. Deleted files are removed. Videos, audio
+   and images are stored by title so they can still be found.
+2. **Search** finds the passages that best match a question:
+   - **keyword search** inside Postgres, where rare words ("Spark") count for more than
+     common ones ("training"), and title words count for more than body words;
+   - **typo correction** ("sparck" → "spark");
+   - optionally **search by meaning** (`EMBEDDINGS=local`), which finds passages that
+     say the same thing in different words ("disciple teenagers" → "youth mentorship");
+   - a **catalogue** of every file by title, so "what films do we have in Luganda?" lists
+     the films even though no text mentions them.
+3. **Answering**: the best passages go to the AI model with strict rules to answer only
+   from them and cite the documents. The answer streams onto the screen as it is written,
+   with the source documents (and their page numbers) as buttons underneath.
+4. **History and feedback**: conversations are saved on the server (so they follow you
+   between devices) and every answer has 👍 / 👎 buttons, so you can see what works.
+
+Who runs the sync is a setting (`SYNC_MODE`):
+
+| `SYNC_MODE` | Who syncs Drive | When to use |
+|---|---|---|
+| `inline` (default) | The web server itself, every `SYNC_INTERVAL_MINUTES` | Simple; works with or without Postgres |
+| `external` | A scheduled GitHub Actions workflow (`.github/workflows/sync.yml`) | Recommended once Postgres is set up: reading big PDFs never competes with people asking questions for the server's 512 MB of memory |
+
+With SQLite (no `DATABASE_URL`) search runs in memory, exactly as before; with Postgres it
+runs inside the database, so the web server is ready seconds after a restart.
+
+---
+
+## Code map
+
+```
+onehope-backend/
+  main.py                 entry point for Render (uvicorn main:app) — imports app/main.py
+  app/
+    main.py               builds the app; start-up schedules the sync (inline mode)
+    config.py             every setting, read from environment variables
+    services.py           everything one running server needs, built once at start-up
+    chat.py               question → search → sources → messages for the model
+    library.py            search + catalogue, reloaded after each sync
+    api/                  the HTTP endpoints (status, chat, conversations)
+    llm/                  the prompt, Groq calls with model fallback, the stream parser
+    search/               in-memory index (SQLite), Postgres search, embeddings, ranking
+    drive/                Drive listing and sync, text extraction, the resource sheet
+    db/                   tables, migrations runner, document store, saved chats
+    sync/                 inline runner, the external worker (python -m app.sync)
+  migrations/versions/    database changes, applied automatically
+  scripts/evaluate_search.py   measures search quality on your own questions
+  tests/                  pytest — no keys or network needed
+onehope-frontend/         the chat page (plain HTML, CSS and JavaScript)
+.github/workflows/        tests on every pull request; the scheduled Drive sync
+```
 
 ---
 
@@ -50,25 +90,70 @@ Open the folder in the browser. The ID is the last part of the URL:
 ### 3. Create a free Postgres database
 **[Neon](https://neon.com)** (recommended): sign up → create a project → copy the
 connection string (`postgresql://…neon.tech/neondb?sslmode=require`) → set it as
-`DATABASE_URL`. The app creates its tables itself.
+`DATABASE_URL`. The app creates and upgrades its tables itself.
 
-> Supabase works too: use the **Session pooler** connection string (Connect → Session pooler),
-> because Render can't reach Supabase's direct IPv6 address.
+> Neon's free plan includes a monthly allowance of database "awake time" (it sleeps after
+> 5 idle minutes). The app is careful not to wake it needlessly: the public health check
+> never touches the database, and a sync where nothing changed in Drive doesn't connect
+> to it at all. If the allowance ran out, Neon would pause the database until the next
+> month — check the usage page in Neon's dashboard occasionally.
 
 Without `DATABASE_URL` the app uses a local SQLite file. That's fine on your laptop,
 but on Render's free tier the disk is wiped on every restart, so all documents would be
 re-read from Drive each time.
 
 ### 4. Keep the server awake (Render free tier)
-Render's free tier puts the server to sleep after 15 minutes without visitors, and a
-sleeping server can't sync. Create a free job at **[cron-job.org](https://cron-job.org)**
-that requests `https://<your-app>.onrender.com/` every 10 minutes.
-This uses ~744 of the 750 free Render hours a month, so keep other free Render services
-off the same account (or let this one sleep — it then syncs whenever someone opens it).
+Render's free tier puts the server to sleep after 15 minutes without visitors. Create a
+free job at **[cron-job.org](https://cron-job.org)** that requests
+`https://<your-app>.onrender.com/` every 10 minutes. (With `SYNC_MODE=external` this is
+optional — the sync no longer depends on the server being awake — but it avoids a slow
+first answer after the server has slept.)
 
 ### 5. Set the environment variables on Render
-See the table below, then deploy. The first sync starts immediately; documents become
-searchable in batches as they're read (the first full load takes a few minutes).
+See the table below, then deploy. With `SYNC_MODE=inline` the first sync starts
+immediately; documents become searchable in batches as they're read.
+
+---
+
+## Switching on the newer features
+
+Each one is off (or harmless) until you set it, so do them one at a time and check the
+site after each. [DEPLOYMENT.md](DEPLOYMENT.md) has the step-by-step version.
+
+**A. Postgres** — set `DATABASE_URL` (step 3). After the next deploy the server logs
+`Document store: Postgres` and `/index-status` shows `"search": "postgres"`.
+
+**B. The separate sync worker** — in GitHub → **Settings → Secrets and variables →
+Actions**:
+- add **secrets** `DATABASE_URL`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `DRIVE_FOLDER_ID`
+  (and `SHEET_CSV_URL` if you use it) — the same values Render has;
+- add the **variable** `SYNC_MODE` = `external`.
+
+Run the **Sync Google Drive** workflow once by hand (Actions tab → Run workflow) and
+check it succeeds. Then set `SYNC_MODE=external` on Render too. The workflow runs every
+15 minutes; runs where nothing changed finish in seconds without touching the database.
+
+*Optional:* to keep the **Sync from Drive** button working, create a GitHub fine-grained
+token for this repository with **Actions: Read and write**, and set `SYNC_GITHUB_TOKEN` and
+`SYNC_GITHUB_REPO` (`allanvictor20/onehope_resource_center`) on Render.
+
+**C. Search by meaning** — needs A. Set the GitHub **variable** `EMBEDDINGS` = `local`
+and run the workflow once (the first run downloads the ~70 MB model and creates an
+embedding for every passage — a few minutes). Then set `EMBEDDINGS=local` on Render.
+`/index-status` should show `"meaning_search": true`. The model runs inside the app: no
+API key, no account, no card. It adds roughly 150 MB of memory on Render, which fits
+because the in-memory search index is gone once Postgres is in use — check `memory_mb`
+in `/index-status` after switching it on.
+
+**D. Measure search quality** — copy `onehope-backend/eval/questions.example.csv` to
+`eval/questions.csv`, replace the examples with 30–50 real staff questions and the file
+each should find, then run `python -m scripts.evaluate_search eval/questions.csv`. Run it
+before and after a change (for example `EMBEDDINGS=off` vs `local`) and compare.
+
+**Saved conversations and feedback** are on by default (`STORE_CONVERSATIONS=true`).
+Chats a person already had in their browser are copied to the server the first time they
+sign in. Let staff know that questions are stored so answers can be improved; set
+`STORE_CONVERSATIONS=false` to keep history in each browser only, as before.
 
 ---
 
@@ -82,13 +167,18 @@ searchable in batches as they're read (the first full load takes a few minutes).
 | `DATABASE_URL` | ✅ in production | Postgres connection string (Neon / Supabase) |
 | `GOOGLE_CLIENT_ID` | ✅ in production | OAuth client ID for Google Sign-In. If missing, the API refuses requests |
 | `ADMIN_EMAILS` | recommended | Comma-separated emails that see the **Sync from Drive** button |
-| `ALLOWED_ORIGINS` | recommended | Comma-separated frontend URLs allowed by CORS |
+| `ALLOWED_ORIGINS` | recommended | Comma-separated frontend URLs allowed by CORS (cross-origin resource sharing) |
 | `ALLOWED_DOMAIN` | optional | Only allow accounts from this domain, e.g. `onehope.net` |
+| `SYNC_MODE` | optional | `inline` (default) or `external` — see above |
+| `EMBEDDINGS` | optional | `off` (default) or `local` — search by meaning (needs Postgres) |
+| `STORE_CONVERSATIONS` | optional | `true` (default) saves chats and feedback on the server |
+| `SYNC_GITHUB_TOKEN`, `SYNC_GITHUB_REPO` | optional | Let the sync button start the GitHub workflow when `SYNC_MODE=external` |
 | `SHEET_CSV_URL` | optional | Resource sheet CSV, for extra search details (or as the file list if `DRIVE_FOLDER_ID` is unset) |
-| `SYNC_INTERVAL_MINUTES` | optional | How often to check Drive (default 10) |
+| `SYNC_INTERVAL_MINUTES` | optional | How often the server checks Drive in inline mode (default 10) |
 | `MAX_FILE_MB` | optional | Skip files larger than this (default 60) |
 | `RATE_LIMIT_PER_MINUTE` | optional | Messages per user per minute (default 10, `0` disables) |
 | `GROQ_MODELS` | optional | Comma-separated model fallback order |
+| `QUERY_REWRITE_MODEL` | optional | Small model that turns short follow-ups into full questions (default `llama-3.1-8b-instant`; empty turns it off) |
 | `AUTH_DISABLED` | local dev only | `true` skips sign-in entirely |
 
 ---
@@ -105,8 +195,12 @@ uvicorn main:app --reload         # http://localhost:8000 — syncs on startup
 pytest                            # tests: no keys or network needed
 ```
 
-`python indexer.py` runs a single sync from the command line (add `--full` to re-read
-every file) — useful to check Drive access or do the first load before deploying.
+To also run the tests against Postgres (as GitHub does), point `TEST_DATABASE_URL` at an
+empty database you don't mind being wiped:
+`TEST_DATABASE_URL=postgresql://user:pass@localhost/onehope_test pytest`.
+
+`python -m app.sync` runs a single sync from the command line (add `--full` to re-read
+every file). `python indexer.py` still works and does the same.
 
 **To get `GOOGLE_SERVICE_ACCOUNT_JSON` as one line:**
 ```bash
@@ -119,8 +213,9 @@ python3 -c "import json; print(json.dumps(json.load(open('service_account.json')
 
 | Type | Result |
 |---|---|
-| PDF, .docx, .pptx, .xlsx, Google Docs / Slides / Sheets | Full text searchable |
-| Video, audio, images | Found by title and folder (e.g. "what films do we have in Luganda?") |
+| PDF, .docx, .pptx, .xlsx, Google Docs / Slides / Sheets | Full text searchable; PDF pages and slides are numbered in the source links |
+| Video, audio, images | Found by title and folder. Questions naming a type ("what movies do we have?", "films in Luganda", "any trailers?") get the complete list of that type, each as a link |
+| `.DS_Store`, `Thumbs.db`, `._` copies | Ignored |
 | Scanned PDFs (no text layer) | Found by title only |
 | Old .doc / .ppt, other formats | Found by title only |
 | Files over `MAX_FILE_MB` | Found by title only |
@@ -134,22 +229,29 @@ Files that fail to read are retried every 6 hours, and immediately when they're 
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/` | public | Health check (also the keep-awake URL) |
-| GET | `/me` | signed in | Current user's email and whether they are an admin |
-| GET | `/index-status` | signed in | Library size, files by status, last sync result |
-| POST | `/chat` | signed in | Main chat endpoint |
+| GET | `/` | public | Health check (also the keep-awake URL); never touches the database |
+| GET | `/me` | signed in | Email, whether they are an admin, whether history is kept on the server |
+| GET | `/index-status` | signed in | Library size, files by status, search mode, last sync, feedback counts |
+| POST | `/chat` | signed in | The whole answer as one JSON object |
+| POST | `/chat/stream` | signed in | The same answer as Server-Sent Events (text arriving piece by piece) |
+| GET | `/conversations` | signed in | Your saved conversations |
+| GET / DELETE | `/conversations/{id}` | signed in | One conversation's messages / delete it |
+| POST | `/conversations/import` | signed in | Copy chats saved in the browser to the server |
+| POST | `/messages/{id}/feedback` | signed in | `{"rating": 1}` helpful, `{"rating": -1}` not helpful |
 | POST | `/reindex` | admin | Sync with Drive now; `?full=true` re-reads every file |
 
 ### POST /chat
 
-Request:
+Request (`conversation_id` is optional: leave it out and nothing is saved; `"new"`
+starts a saved conversation; an id continues one, using the server's copy of it):
 ```json
 {
   "message": "Where can I find the Africa Manual?",
   "conversation_history": [
     {"role": "user", "content": "Hello"},
     {"role": "model", "content": "Hi! How can I help?"}
-  ]
+  ],
+  "conversation_id": "new"
 }
 ```
 
@@ -157,11 +259,20 @@ Response:
 ```json
 {
   "answer": "The OneHope Africa Manual v2.1 covers...",
-  "sources": [{"file_name": "OneHope Africa Manual v2.1.pdf", "drive_url": "https://drive.google.com/...", "folder": "Manuals"}],
+  "sources": [{"file_name": "OneHope Africa Manual v2.1.pdf", "drive_url": "https://drive.google.com/...",
+               "folder": "Manuals", "location": "Pages 12–13"}],
   "suggestions": ["...", "...", "..."],
-  "needs_clarification": false
+  "needs_clarification": false,
+  "conversation_id": "3f0c…",
+  "message_id": 42
 }
 ```
+
+### POST /chat/stream
+
+Same request. The response is a stream of events:
+`meta` (`{"sources": [...]}`), then several `delta` (`{"text": "…"}`), then `done` (the
+same fields as `/chat`) — or `error` (`{"detail": "…"}`) if something went wrong.
 
 ---
 
@@ -171,11 +282,15 @@ Check `GET /index-status` (signed in) — `last_sync.error` says what went wrong
 
 **"The Drive listing came back empty"** → the folder isn't shared with the service account, or `DRIVE_FOLDER_ID` is wrong. Nothing is deleted when this happens.
 
-**"Not configured: GOOGLE_SERVICE_ACCOUNT_JSON…"** → set the service-account key on the server.
+**"Not configured: GOOGLE_SERVICE_ACCOUNT_JSON…"** → set the service-account key on the server (and as a GitHub secret if `SYNC_MODE=external`).
 
-**A new file isn't showing up** → wait for the next sync (or click **Sync from Drive** as an admin), then check `files_by_status`: it may be a scanned PDF (`empty`) or too large (`too_large`).
+**A new file isn't showing up** → wait for the next sync (or click **Sync from Drive** as an admin), then check `files_by_status`: it may be a scanned PDF (`empty`) or too large (`too_large`). With `SYNC_MODE=external`, check the latest run in GitHub's Actions tab.
 
-**Render emails "exceeded its memory limit"** → the free server has 512 MB. The app normally uses ~100 MB at rest and ~250 MB during a full sync (check `memory_mb` in `/index-status`). If one file ever makes the server run out of memory, it is skipped automatically after the restart and shows up as `too_large` in `files_by_status` — it stays findable by title, and is retried if the file is edited.
+**The scheduled sync stopped** → GitHub pauses scheduled workflows in public repositories after 60 days without a commit. It emails you; re-enable the workflow in the Actions tab.
+
+**Render emails "exceeded its memory limit"** → the free server has 512 MB. Check `memory_mb` in `/index-status`. Moving the sync to GitHub (`SYNC_MODE=external`) removes the biggest memory user from the server.
+
+**`"meaning_search": false` although `EMBEDDINGS=local`** → it needs Postgres with the pgvector extension (Neon has it); the server log says why it couldn't start.
 
 **`Sign-in is not configured on the server` (503)** → set `GOOGLE_CLIENT_ID` (or `AUTH_DISABLED=true` locally).
 

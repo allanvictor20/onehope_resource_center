@@ -1,185 +1,70 @@
-# OneHope Resource Centre
+# OneHope Resource Centre — backend
 
-AI-powered resource assistant for OneHope Uganda.
-Built with FastAPI (Python), Google Drive, a Postgres document store, TF-IDF search and Groq-hosted LLMs.
+Setup, settings and the API are described in the [main README](../README.md). This page is
+a guide to the code, in the order a question travels through it.
 
-**Adding a resource = putting the file in the OneHope Drive folder.** Within about ten
-minutes the assistant can answer questions from it. Edits and deletions are picked up
-the same way. Nobody runs an indexer or commits anything.
+## A question, step by step
 
----
+1. **`app/api/chat.py`** receives `POST /chat` or `POST /chat/stream`. The checks in
+   `app/api/deps.py` run first: Google sign-in, the allowed domain, the rate limit.
+2. **`app/chat.py`** prepares the turn:
+   - short follow-ups ("tell me more") are rewritten into full questions by a small model
+     (`app/llm/groq.py → rewrite`), falling back to joining them with the previous question;
+   - **`app/library.py`** searches the passages and the catalogue;
+   - the source links are chosen and the messages for the model are built
+     (`app/llm/prompt.py`).
+3. **`app/llm/groq.py`** calls Groq, trying each model in `GROQ_MODELS` in turn.
+   For streaming, **`app/llm/streaming.py`** decides which text can be shown as it arrives
+   (the follow-up suggestions after the `FOLLOW-UPS:` marker never are).
+4. If the client asked for it, the question and answer are saved by **`app/db/chats.py`**.
 
-## How it works
+## Search
 
-```
-                 every 10 min (and on startup)
-Google Drive folder ──────────────────────────────► Drive sync
-  (+ subfolders)       list files (cheap, no downloads)   │
-                       read only new / changed files       │ store text + metadata
-                       drop deleted files                  ▼
-                                                     Postgres (Neon / Supabase)
-                                                           │ rebuilt in memory
-                                                           ▼ when something changes
-User question ──► POST /chat ──► search passages + catalogue ──► Groq LLM ──► answer + source links
-```
-
-- **Sync** (`drive_sync.py`): lists the folder tree; compares it with what's stored;
-  downloads only what changed. When nothing changed it doesn't even touch the database,
-  so a free database can sleep. New uploads are processed first.
-- **Store** (`doc_store.py`): one row per Drive file with its extracted text. Survives
-  restarts and redeploys, so the server is ready again in seconds.
-- **Search** (`search.py`): passages of every document (typo-tolerant), plus a title
-  catalogue of every file — including videos and images, which have no text.
-- **Optional sheet**: if `SHEET_CSV_URL` is set, extra columns from the resource sheet
-  (language, audience…) are attached to matching files to improve search. The sheet is
-  no longer needed for anything to appear. The "Folder Structure" sheet layout
-  (Hierarchy | Name | Type | Size | Link, with indented names) is recognised: each file
-  gets its full folder path, and folder rows are skipped.
-
----
-
-## One-time setup
-
-### 1. Share the Drive folder with the service account
-Open `GOOGLE_SERVICE_ACCOUNT_JSON` and copy the `client_email`
-(…@….iam.gserviceaccount.com). In Google Drive, **Share** the resources folder with that
-address as **Viewer**. Everything inside it — including subfolders — is then included.
-
-### 2. Copy the folder ID
-Open the folder in the browser. The ID is the last part of the URL:
-`https://drive.google.com/drive/folders/`**`1AbCdEfGhIjK…`** → set `DRIVE_FOLDER_ID` to it.
-
-### 3. Create a free Postgres database
-**[Neon](https://neon.com)** (recommended): sign up → create a project → copy the
-connection string (`postgresql://…neon.tech/neondb?sslmode=require`) → set it as
-`DATABASE_URL`. The app creates its tables itself.
-
-> Supabase works too: use the **Session pooler** connection string (Connect → Session pooler),
-> because Render can't reach Supabase's direct IPv6 address.
-
-Without `DATABASE_URL` the app uses a local SQLite file. That's fine on your laptop,
-but on Render's free tier the disk is wiped on every restart, so all documents would be
-re-read from Drive each time.
-
-### 4. Keep the server awake (Render free tier)
-Render's free tier puts the server to sleep after 15 minutes without visitors, and a
-sleeping server can't sync. Create a free job at **[cron-job.org](https://cron-job.org)**
-that requests `https://<your-app>.onrender.com/` every 10 minutes.
-This uses ~744 of the 750 free Render hours a month, so keep other free Render services
-off the same account (or let this one sleep — it then syncs whenever someone opens it).
-
-### 5. Set the environment variables on Render
-See the table below, then deploy. The first sync starts immediately; documents become
-searchable in batches as they're read (the first full load takes a few minutes).
-
----
-
-## Environment variables
-
-| Variable | Required | Purpose |
-|---|---|---|
-| `GROQ_API_KEY` | ✅ | Groq API key |
-| `DRIVE_FOLDER_ID` | ✅ | The Drive folder holding the resources (shared with the service account) |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | ✅ | Service-account key, as one line of JSON |
-| `DATABASE_URL` | ✅ in production | Postgres connection string (Neon / Supabase) |
-| `GOOGLE_CLIENT_ID` | ✅ in production | OAuth client ID for Google Sign-In. If missing, the API refuses requests |
-| `ADMIN_EMAILS` | recommended | Comma-separated emails that see the **Sync from Drive** button |
-| `ALLOWED_ORIGINS` | recommended | Comma-separated frontend URLs allowed by CORS |
-| `ALLOWED_DOMAIN` | optional | Only allow accounts from this domain, e.g. `onehope.net` |
-| `SHEET_CSV_URL` | optional | Resource sheet CSV, for extra search details (or as the file list if `DRIVE_FOLDER_ID` is unset) |
-| `SYNC_INTERVAL_MINUTES` | optional | How often to check Drive (default 10) |
-| `MAX_FILE_MB` | optional | Skip files larger than this (default 60) |
-| `RATE_LIMIT_PER_MINUTE` | optional | Messages per user per minute (default 10, `0` disables) |
-| `GROQ_MODELS` | optional | Comma-separated model fallback order |
-| `AUTH_DISABLED` | local dev only | `true` skips sign-in entirely |
-
----
-
-## Local development
-
-```bash
-cd onehope-backend
-python -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -r requirements-dev.txt
-cp .env.example .env              # fill in the values; AUTH_DISABLED=true locally
-uvicorn main:app --reload         # http://localhost:8000 — syncs on startup
-pytest                            # tests: no keys or network needed
-```
-
-`python indexer.py` runs a single sync from the command line (add `--full` to re-read
-every file) — useful to check Drive access or do the first load before deploying.
-
-**To get `GOOGLE_SERVICE_ACCOUNT_JSON` as one line:**
-```bash
-python3 -c "import json; print(json.dumps(json.load(open('service_account.json'))))"
-```
-
----
-
-## What gets read
-
-| Type | Result |
+| File | What it does |
 |---|---|
-| PDF, .docx, .pptx, .xlsx, Google Docs / Slides / Sheets | Full text searchable |
-| Video, audio, images | Found by title and folder. Questions naming a type ("what movies do we have?", "films in Luganda", "any trailers?") get the complete list of that type, each as a link |
-| `.DS_Store`, `Thumbs.db`, `._` copies | Ignored |
-| Scanned PDFs (no text layer) | Found by title only |
-| Old .doc / .ppt, other formats | Found by title only |
-| Files over `MAX_FILE_MB` | Found by title only |
-| A file that made the server run out of memory | Skipped after the restart, found by title only, retried when edited |
+| `app/search/index.py` | In-memory TF-IDF (term frequency–inverse document frequency) search, used with SQLite. Also the typo corrector |
+| `app/search/postgres.py` | The same job inside Postgres: full-text search with rarity weighting |
+| `app/search/embeddings.py` | The local embedding model (search by meaning) |
+| `app/search/vectors.py` | Stores embeddings in Postgres (pgvector) and finds the closest |
+| `app/search/ranking.py` | Rules every search shares (no duplicate passages, no two formats of one lesson, at most two passages per document) and reciprocal rank fusion, which merges keyword and meaning results |
+| `app/search/catalog.py` | Title search over every file, including videos and images |
+| `app/search/context.py` | Packs passages into the text the model is given |
 
-Files that fail to read are retried every 6 hours, and immediately when they're edited.
+## Sync
 
----
+| File | What it does |
+|---|---|
+| `app/drive/sync.py` | Lists Drive, compares with the store, reads only what changed |
+| `app/drive/reader.py` | Downloads a file and extracts its text, page by page / slide by slide |
+| `app/drive/sheet.py` | Reads the optional resource sheet |
+| `app/sync/steps.py` | After a sync: passages for old documents, vocabulary, embeddings, version bump |
+| `app/sync/runner.py` | Runs syncs inside the web server (`SYNC_MODE=inline`) |
+| `app/sync/worker.py` | The separate worker (`python -m app.sync`), run by GitHub Actions |
+| `app/sync/dispatch.py` | Lets the admin button start the GitHub workflow |
 
-## API endpoints
+## Storage
 
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| GET | `/` | public | Health check (also the keep-awake URL) |
-| GET | `/me` | signed in | Current user's email and whether they are an admin |
-| GET | `/index-status` | signed in | Library size, files by status, last sync result |
-| POST | `/chat` | signed in | Main chat endpoint |
-| POST | `/reindex` | admin | Sync with Drive now; `?full=true` re-reads every file |
+| File | What it does |
+|---|---|
+| `app/db/schema.py` | The tables |
+| `migrations/versions/` | Changes to the tables. Applied automatically by `app/db/migrate.py` whenever the store is opened, so nobody runs anything by hand |
+| `app/db/store.py` | Documents, their passages and small sync settings |
+| `app/db/chats.py` | Saved conversations and feedback, always limited to their owner |
 
-### POST /chat
+**Changing the tables:** add a new file in `migrations/versions/` (copy the newest one,
+set `down_revision` to its `revision`), describe the change with Alembic's `op.*`
+functions, and update `app/db/schema.py` to match. Never edit a migration that has
+already run on the live database.
 
-Request:
-```json
-{
-  "message": "Where can I find the Africa Manual?",
-  "conversation_history": [
-    {"role": "user", "content": "Hello"},
-    {"role": "model", "content": "Hi! How can I help?"}
-  ]
-}
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest                                                  # SQLite
+TEST_DATABASE_URL=postgresql://…/onehope_test pytest    # also Postgres (the database is wiped!)
 ```
 
-Response:
-```json
-{
-  "answer": "The OneHope Africa Manual v2.1 covers...",
-  "sources": [{"file_name": "OneHope Africa Manual v2.1.pdf", "drive_url": "https://drive.google.com/...", "folder": "Manuals"}],
-  "suggestions": ["...", "...", "..."],
-  "needs_clarification": false
-}
-```
-
----
-
-## Troubleshooting
-
-Check `GET /index-status` (signed in) — `last_sync.error` says what went wrong.
-
-**"The Drive listing came back empty"** → the folder isn't shared with the service account, or `DRIVE_FOLDER_ID` is wrong. Nothing is deleted when this happens.
-
-**"Not configured: GOOGLE_SERVICE_ACCOUNT_JSON…"** → set the service-account key on the server.
-
-**A new file isn't showing up** → wait for the next sync (or click **Sync from Drive** as an admin), then check `files_by_status`: it may be a scanned PDF (`empty`) or too large (`too_large`).
-
-**Render emails "exceeded its memory limit"** → the free server has 512 MB. The app normally uses ~100 MB at rest and ~250 MB during a full sync (check `memory_mb` in `/index-status`). If one file ever makes the server run out of memory, it is skipped automatically after the restart and shows up as `too_large` in `files_by_status` — it stays findable by title, and is retried if the file is edited.
-
-**`Sign-in is not configured on the server` (503)** → set `GOOGLE_CLIENT_ID` (or `AUTH_DISABLED=true` locally).
-
-**`The AI service is busy`** → every Groq model failed; check the server logs and your Groq quota.
+Tests that take the `services` fixture (`tests/conftest.py`) run once per database. The AI
+model and Google Drive are replaced by fakes, so no keys or network are needed.
+`tests/test_embeddings.py` uses the real embedding model and runs on GitHub, where the
+model can be downloaded and Postgres has pgvector.

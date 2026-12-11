@@ -5,13 +5,14 @@ must list the films with their links, even though no title contains the word
 """
 
 import pytest
-from fastapi.testclient import TestClient
 
-import drive_sync
-import main
-import search
-from doc_store import DocStore, INDEXED, MEDIA
-from sheet_utils import Sheet, is_junk_file, sheet_to_catalog
+from app.core import kinds as search
+from app.core.text import is_junk_file
+from app.db.store import INDEXED, MEDIA
+from app.drive import sync as drive_sync
+from app.drive.sheet import Sheet, sheet_to_catalog
+from app.search.catalog import Catalog
+from tests.conftest import client_for, make_services
 from tests.test_sync import FakeDrive, FOLDER
 
 PDF = "application/pdf"
@@ -50,37 +51,24 @@ LIBRARY = [
 VIDEO_IDS = {"bafk", "lumo", "rose", "gm-en", "gm-luo", "gm-story", "gm-lg"}
 
 
-@pytest.fixture(autouse=True)
-def onehope_library(tmp_path, monkeypatch):
-    store = DocStore(f"sqlite:///{tmp_path / 'media.db'}")
+@pytest.fixture
+def services(backend, make_store):
+    """The OneHope sample library instead of the generic one in conftest."""
+    store = make_store(backend, "media.db")
     for doc in LIBRARY:
         store.upsert(dict(doc))
-    monkeypatch.setattr(main, "_store", store)
-    monkeypatch.setattr(main, "SHEET_CSV_URL", "")
-    main._sheet_cache.update(entries=[], last_fetched=0.0, loaded=False)
-    main.rebuild_index()
-    return store
+    return make_services(store)
 
 
 @pytest.fixture
-def client(monkeypatch):
-    monkeypatch.setattr(main, "AUTH_DISABLED", True)
-    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 0)
-    return TestClient(main.app)
+def client(services):
+    return client_for(services)
 
 
 @pytest.fixture
-def fake_groq(monkeypatch):
-    calls = []
-
-    def fake(client, messages, **kwargs):
-        calls.append(messages)
-        return '{"needs_clarification": false, "answer": "Here are the films.", "suggestions": []}'
-
-    fake.calls = calls
-    monkeypatch.setattr(main, "call_groq_with_fallback", fake)
-    monkeypatch.setattr(main, "get_groq_client", lambda: object())
-    return fake
+def fake_groq(services):
+    services.llm.reply = '{"needs_clarification": false, "answer": "Here are the films.", "suggestions": []}'
+    return services.llm
 
 
 def _ids(sources):
@@ -116,8 +104,8 @@ def test_follow_up_keeps_the_media_type(client, fake_groq):
     assert body["sources"][0]["file_name"] == "Luo The GodMan African Version.mp4"
 
 
-def test_trailers_narrow_to_the_trailers_folder():
-    hits = main.get_catalog().list_kind("video", "do you have any trailers")
+def test_trailers_narrow_to_the_trailers_folder(services):
+    hits = services.library.get_catalog().list_kind("video", "do you have any trailers")
     assert {h["file_name"] for h in hits} == {"BAFK - promo.mp4", "Lumo Trailer.mp4"}
 
 
@@ -126,8 +114,8 @@ def test_document_questions_are_not_treated_as_media(client, fake_groq):
     assert "=== COMPLETE LIST" not in fake_groq.calls[0][0]["content"]
 
 
-def test_unmatched_narrowing_falls_back_to_normal_search():
-    assert main.get_catalog().list_kind("video", "films about zzqqxx") == []
+def test_unmatched_narrowing_falls_back_to_normal_search(services):
+    assert services.library.get_catalog().list_kind("video", "films about zzqqxx") == []
 
 
 # ── BUILDING BLOCKS ───────────────────────────────────────────────────────────
@@ -163,7 +151,7 @@ def test_is_junk_file(name, junk):
 
 
 def test_catalog_never_lists_junk_files():
-    catalog = search.Catalog([
+    catalog = Catalog([
         {"file_name": ".DS_Store", "drive_url": "u1", "folder": "Print / 17 Stories", "details": ""},
         {"file_name": "17 Stories Cards – Africa (1).pdf", "drive_url": "u2",
          "folder": "Print / 17 Stories", "details": ""},
@@ -214,6 +202,6 @@ def test_folder_tree_sheet_gets_full_paths_and_no_folders_or_junk():
 
 
 def test_folder_tree_sheet_answers_film_questions_on_its_own():
-    catalog = search.Catalog(sheet_to_catalog(TREE_SHEET))
+    catalog = Catalog(sheet_to_catalog(TREE_SHEET))
     names = [e["file_name"] for e in catalog.list_kind("video", "What movies does OneHope have available?")]
     assert names == ["Lumo Trailer.mp4", "Luganda The GodMan African Version.mp4"]

@@ -1,0 +1,90 @@
+# The separate Drive sync worker (SYNC_MODE=external).
+#
+# Off until you switch it on: in GitHub → Settings → Secrets and variables →
+# Actions, add the repository VARIABLE  SYNC_MODE = external,  and these
+# SECRETS (the same values the Render server has):
+#   DATABASE_URL, GOOGLE_SERVICE_ACCOUNT_JSON, DRIVE_FOLDER_ID
+#   (optional) SHEET_CSV_URL
+# Optional VARIABLES: EMBEDDINGS = local (search by meaning), MAX_FILE_MB.
+# Then set SYNC_MODE=external on Render too, so the server stops syncing itself.
+#
+# Every run lists Drive and compares it with the previous run. If nothing
+# changed it stops without connecting to the database, so a free Neon
+# database can stay asleep.
+#
+# Note: GitHub pauses scheduled workflows in public repositories after 60 days
+# without a commit. If that happens, GitHub emails you and one click in the
+# Actions tab turns it back on.
+name: Sync Google Drive
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Re-read every file (only needed after changing how text is extracted)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: drive-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: vars.SYNC_MODE == 'external'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: onehope-backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+      SHEET_CSV_URL: ${{ secrets.SHEET_CSV_URL }}
+      EMBEDDINGS: ${{ vars.EMBEDDINGS }}
+      MAX_FILE_MB: ${{ vars.MAX_FILE_MB }}
+      SYNC_STATE_FILE: ${{ github.workspace }}/.sync-state/state.json
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: onehope-backend/requirements.txt
+      - run: pip install -r requirements.txt
+
+      - name: Restore what the last run saw
+        uses: actions/cache/restore@v6
+        with:
+          path: .sync-state
+          key: drive-sync-state-${{ github.run_id }}
+          restore-keys: drive-sync-state-
+
+      - name: Cache the embedding model
+        if: vars.EMBEDDINGS == 'local'
+        uses: actions/cache@v6
+        with:
+          path: onehope-backend/.model_cache
+          key: embedding-model-bge-small-en-v1.5
+
+      - name: Sync
+        id: sync
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::warning::The DATABASE_URL secret is not set, so there is nowhere to sync to. Skipping."
+            exit 0
+          fi
+          before=$(sha256sum "$SYNC_STATE_FILE" 2>/dev/null || true)
+          python -m app.sync ${{ inputs.full && '--full' || '' }}
+          after=$(sha256sum "$SYNC_STATE_FILE" 2>/dev/null || true)
+          if [ "$before" != "$after" ]; then echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Remember what this run saw
+        if: steps.sync.outputs.changed == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .sync-state
+          key: drive-sync-state-${{ github.run_id }}

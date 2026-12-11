@@ -1,6 +1,7 @@
 fastapi==0.143.0
 uvicorn[standard]==0.54.0
 python-dotenv==1.2.4
+pydantic-settings==2.16.4
 google-auth==2.61.0
 google-api-python-client==2.201.0
 groq==1.7.0
@@ -9,5 +10,9 @@ apscheduler==3.11.3
 pypdfium2==5.14.0
 openpyxl==3.1.5
 SQLAlchemy==2.1.4
+alembic==1.20.1
 psycopg[binary]==3.3.6
 numpy==2.5.3
+# Search by meaning (EMBEDDINGS=local). Installed always, but only loaded —
+# and only uses memory — when switched on.
+fastembed==0.9.1

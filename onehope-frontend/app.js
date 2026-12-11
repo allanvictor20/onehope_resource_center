@@ -10,15 +10,26 @@ const GOOGLE_CLIENT_ID = '946060102540-1ch6c5ipb4l6uv25efo67jtuej74nppi.apps.goo
 
 // ── STATE ────────────────────────────────────────────────────────────────────
 let conversationHistory = [];
-let currentChatId = null;
+let currentChatId = null;        // local: 'chat_<time>'; server: the conversation's id
 let currentChatTitle = null;
 let isLoading = false;
 let _pendingMessages = [];
 let _googleIdToken = null;       // stored after sign-in
+let _signInReady = false;        // Google button initialised
+let _retryAfterSignIn = null;    // question to resend once signed in again
+
+// When the server keeps chat history (newer backends), the sidebar comes from
+// the server and follows you between devices. Otherwise it lives in this
+// browser's localStorage, as before.
+let serverHistory = false;
+let serverSessions = [];
+let _currentEmail = '';
 
 // Chat sessions persisted in localStorage — capped at MAX_STORED_CHATS
 const MAX_STORED_CHATS = 20;
 let chatSessions = _loadSessions();
+
+const AUTH_ENABLED = Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_ID !== 'YOUR_GOOGLE_CLIENT_ID');
 
 // ── LOCALSTORAGE HELPERS ─────────────────────────────────────────────────────
 
@@ -31,7 +42,7 @@ function _loadSessions() {
 }
 
 function saveSessions() {
-  // FIX: cap stored chats at MAX_STORED_CHATS to prevent localStorage overflow
+  // Cap stored chats at MAX_STORED_CHATS to prevent localStorage overflow
   if (chatSessions.length > MAX_STORED_CHATS) {
     chatSessions = chatSessions.slice(-MAX_STORED_CHATS);
   }
@@ -54,7 +65,7 @@ function saveSessions() {
 
 function initAuth() {
   // If no Client ID configured, skip auth entirely
-  if (!GOOGLE_CLIENT_ID || GOOGLE_CLIENT_ID === 'YOUR_GOOGLE_CLIENT_ID') {
+  if (!AUTH_ENABLED) {
     console.log('Auth disabled (no GOOGLE_CLIENT_ID configured).');
     showApp();
     return;
@@ -69,26 +80,39 @@ function initAuth() {
     return;
   }
 
-  // Show sign-in overlay
-  document.getElementById('authOverlay').style.display = 'flex';
   document.getElementById('mainApp').style.display = 'none';
+  showSignIn();
+}
 
-  // Render Google button
-  google.accounts.id.initialize({
-    client_id: GOOGLE_CLIENT_ID,
-    callback: handleGoogleSignIn,
-    auto_select: false,
-  });
-
+// Shows the sign-in card — at start-up, or over the app when a session expires.
+function showSignIn(message) {
+  const overlay = document.getElementById('authOverlay');
+  overlay.style.display = 'flex';
+  const err = document.getElementById('authError');
+  if (message) {
+    err.textContent = message;
+    err.style.display = 'block';
+  } else {
+    err.style.display = 'none';
+  }
+  if (typeof google === 'undefined' || !google.accounts) {
+    // The Google script loads asynchronously; try again shortly.
+    setTimeout(() => showSignIn(message), 300);
+    return;
+  }
+  if (!_signInReady) {
+    google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      callback: handleGoogleSignIn,
+      auto_select: true,          // returning users are signed straight back in
+    });
+    _signInReady = true;
+  }
   google.accounts.id.renderButton(
     document.getElementById('googleSignInBtn'),
-    {
-      theme: 'outline',
-      size: 'large',
-      width: 280,
-      text: 'signin_with',
-    }
+    { theme: 'outline', size: 'large', width: 280, text: 'signin_with' }
   );
+  google.accounts.id.prompt();
 }
 
 function handleGoogleSignIn(response) {
@@ -97,7 +121,7 @@ function handleGoogleSignIn(response) {
   // Decode JWT payload (base64) — client-side only for display purposes.
   // Real verification happens on the backend.
   try {
-    const payload = JSON.parse(atob(token.split('.')[1]));
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
     const { name, picture, email, exp } = payload;
 
     // Check expiry client-side
@@ -106,12 +130,20 @@ function handleGoogleSignIn(response) {
       return;
     }
 
+    const wasSignedIn = document.getElementById('mainApp').style.display !== 'none';
     _googleIdToken = token;
     _cacheAuth({ token, name, picture, email, exp });
     _setSignedInUser(name, picture, email);
 
     document.getElementById('authOverlay').style.display = 'none';
-    showApp();
+    if (!wasSignedIn) showApp();
+
+    // A question that failed because the session had expired is sent again.
+    if (_retryAfterSignIn) {
+      const text = _retryAfterSignIn;
+      _retryAfterSignIn = null;
+      sendMessage(text);
+    }
   } catch (e) {
     showAuthError('Sign-in failed. Please try again.');
   }
@@ -124,20 +156,27 @@ function showAuthError(msg) {
 }
 
 function _setSignedInUser(name, picture, email) {
+  _currentEmail = (email || '').toLowerCase();
   document.getElementById('signedInUser').style.display = 'flex';
   document.getElementById('userNameLabel').textContent = name || email || '';
-  if (picture) document.getElementById('userAvatar').src = picture;
+  const avatar = document.getElementById('userAvatar');
+  if (picture) {
+    avatar.src = picture;
+    avatar.style.display = '';
+  } else {
+    avatar.style.display = 'none';
+  }
 }
 
 function signOut() {
   _googleIdToken = null;
   localStorage.removeItem('onehope_auth');
 
-  if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_ID !== 'YOUR_GOOGLE_CLIENT_ID') {
+  if (AUTH_ENABLED && typeof google !== 'undefined') {
     google.accounts.id.disableAutoSelect();
-    // Reload to show sign-in screen
-    location.reload();
   }
+  // Reload to show sign-in screen
+  location.reload();
 }
 
 function _cacheAuth(data) {
@@ -165,18 +204,26 @@ function _loadCachedAuth() {
 function showApp() {
   document.getElementById('mainApp').style.display = '';
   renderSidebar();
-  _checkAdmin();
+  _loadProfile();
 }
 
-// Only administrators can refresh the index, so hide the button for everyone else.
-async function _checkAdmin() {
+// Asks the server who we are: administrators see the sync button, and newer
+// servers keep chat history so it follows you between devices.
+async function _loadProfile() {
   const btn = document.getElementById('reindexBtn');
-  if (!btn) return;
-  btn.style.display = 'none';
+  if (btn) btn.style.display = 'none';
   try {
     const res = await fetch(`${BACKEND_URL}/me`, { headers: _authHeaders() });
-    if (res.ok && (await res.json()).is_admin) btn.style.display = '';
-  } catch { /* backend offline — keep hidden */ }
+    if (!res.ok) return;
+    const me = await res.json();
+    if (btn && me.is_admin) btn.style.display = '';
+    if (me.email) _currentEmail = me.email;
+    if (me.history_on_server) {
+      serverHistory = true;
+      await _importLocalChats();
+      await refreshServerSidebar();
+    }
+  } catch { /* backend offline — keep the local behaviour */ }
 }
 
 // ── AUTH HEADER HELPER ────────────────────────────────────────────────────────
@@ -185,6 +232,46 @@ function _authHeaders() {
   const headers = { 'Content-Type': 'application/json' };
   if (_googleIdToken) headers['Authorization'] = `Bearer ${_googleIdToken}`;
   return headers;
+}
+
+
+// ── SERVER-SIDE HISTORY ───────────────────────────────────────────────────────
+
+// Copies chats saved in this browser to the server, once per account, so
+// nothing disappears when history moves to the server. The local copy is kept.
+let _importing = null;
+function _importLocalChats() {
+  if (!_importing) _importing = _doImportLocalChats().finally(() => { _importing = null; });
+  return _importing;
+}
+
+async function _doImportLocalChats() {
+  const key = `onehope_chats_imported:${_currentEmail || 'me'}`;
+  if (localStorage.getItem(key) || chatSessions.length === 0) return;
+  const chats = chatSessions.slice(-MAX_STORED_CHATS).map(s => ({
+    title: String(s.title || '').slice(0, 200),
+    messages: (s.messages || []).slice(0, 60).map(m => ({
+      role: m.role === 'user' ? 'user' : 'assistant',
+      content: String(m.content || '').slice(0, 20000),
+      sources: (m.sources || []).slice(0, 20),
+    })),
+  }));
+  try {
+    const res = await fetch(`${BACKEND_URL}/conversations/import`, {
+      method: 'POST', headers: _authHeaders(), body: JSON.stringify({ chats }),
+    });
+    if (res.ok) localStorage.setItem(key, new Date().toISOString());
+  } catch { /* try again next time */ }
+}
+
+async function refreshServerSidebar() {
+  try {
+    const res = await fetch(`${BACKEND_URL}/conversations`, { headers: _authHeaders() });
+    if (!res.ok) return;
+    const data = await res.json();
+    serverSessions = data.conversations || [];
+    renderSidebar();
+  } catch { /* keep what we have */ }
 }
 
 
@@ -206,6 +293,7 @@ async function triggerReindex() {
 
     if (!res.ok) {
       label.textContent = res.status === 403 ? 'Admins only' : 'Sync failed';
+      if (data.detail) console.warn('Sync:', data.detail);
     } else if (data.status === 'already_running') {
       label.textContent = 'Already running…';
     } else {
@@ -245,7 +333,7 @@ function _pollReindexStatus() {
 // ── WELCOME SCREEN HTML (reused by newChat) ───────────────────────────────────
 const WELCOME_HTML = `
   <div class="welcome-screen" id="welcomeScreen">
-    <div class="welcome-icon"><span>O</span></div>
+    <div class="welcome-icon"><img src="onehope-logo.png" alt=""></div>
     <h2>Welcome to <em>OneHope</em> Resources</h2>
     <p>I know every resource in the OneHope library — manuals, VDS documents, training materials, movies, brochures and more. Ask me anything and I'll find it for you.</p>
     <div class="suggestion-grid">
@@ -284,22 +372,25 @@ function closeSidebarMobile() {
 
 function renderSidebar() {
   const container = document.getElementById('sidebarChats');
-  if (chatSessions.length === 0) {
+  // Server list is newest first; the local list is oldest first.
+  const sessions = serverHistory ? serverSessions : [...chatSessions].reverse();
+  if (sessions.length === 0) {
     container.innerHTML = '<div class="no-history">No conversations yet</div>';
     return;
   }
   container.innerHTML = '';
-  [...chatSessions].reverse().forEach(session => {
+  sessions.forEach(session => {
     const item = document.createElement('div');
     item.className = 'chat-item' + (session.id === currentChatId ? ' active' : '');
     item.dataset.id = session.id;
     item.innerHTML = `
       <svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
       <span class="chat-item-text">${escapeHtml(session.title)}</span>
-      <button class="chat-item-delete" onclick="deleteChat(event, '${session.id}')" title="Delete">
+      <button class="chat-item-delete" title="Delete">
         <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
       </button>
     `;
+    item.querySelector('.chat-item-delete').addEventListener('click', (e) => deleteChat(e, session.id));
     item.addEventListener('click', (e) => {
       if (e.target.closest('.chat-item-delete')) return;
       loadChat(session.id);
@@ -308,8 +399,20 @@ function renderSidebar() {
   });
 }
 
-function deleteChat(e, id) {
+async function deleteChat(e, id) {
   e.stopPropagation();
+  if (serverHistory) {
+    try {
+      await fetch(`${BACKEND_URL}/conversations/${encodeURIComponent(id)}`, {
+        method: 'DELETE', headers: _authHeaders(),
+      });
+    } catch { /* ignore — the list refresh shows the truth */ }
+    serverSessions = serverSessions.filter(s => s.id !== id);
+    if (currentChatId === id) newChat();
+    else renderSidebar();
+    refreshServerSidebar();
+    return;
+  }
   chatSessions = chatSessions.filter(s => s.id !== id);
   saveSessions();
   if (currentChatId === id) newChat();
@@ -318,26 +421,42 @@ function deleteChat(e, id) {
 
 // ── LOAD A PAST CHAT ──────────────────────────────────────────────────────────
 
-function loadChat(id) {
+async function loadChat(id) {
+  if (serverHistory) {
+    let conv;
+    try {
+      const res = await fetch(`${BACKEND_URL}/conversations/${encodeURIComponent(id)}`, { headers: _authHeaders() });
+      if (!res.ok) { refreshServerSidebar(); return; }
+      conv = await res.json();
+    } catch { return; }
+    currentChatId = conv.id;
+    currentChatTitle = conv.title;
+    conversationHistory = [];          // the server keeps the history
+    _pendingMessages = [];
+    _showMessages(conv.title, conv.messages.map(m => ({
+      role: m.role === 'user' ? 'user' : 'ai', content: m.content,
+      sources: m.sources || [], messageId: m.role === 'assistant' ? m.id : null, rating: m.rating,
+    })));
+    return;
+  }
+
   const session = chatSessions.find(s => s.id === id);
   if (!session) return;
-
   currentChatId = id;
   currentChatTitle = session.title;
-  conversationHistory = [...session.history];
-  _pendingMessages = [...session.messages];
+  conversationHistory = [...(session.history || [])];
+  _pendingMessages = [...(session.messages || [])];
+  _showMessages(session.title, session.messages || []);
+}
 
-  document.getElementById('topbarTitle').textContent = session.title;
-
+function _showMessages(title, messages) {
+  document.getElementById('topbarTitle').textContent = title;
   const messagesEl = document.getElementById('messages');
   messagesEl.innerHTML = '';
-
-  // FIX: session.messages may not exist if this is an old saved chat
-  (session.messages || []).forEach(msg => {
+  messages.forEach(msg => {
     if (msg.role === 'user') appendUserBubble(msg.content);
-    else appendAiBubble(msg.content, msg.sources || [], [], false);
+    else appendAiBubble(msg.content, msg.sources || [], [], false, msg.messageId, msg.rating);
   });
-
   renderSidebar();
   scrollToBottom();
   closeSidebarMobile();
@@ -358,14 +477,14 @@ function newChat() {
   renderSidebar();
   closeSidebarMobile();
 
-  // FIX: only focus if element exists (it always should, but guard anyway)
   const input = document.getElementById('userInput');
   if (input) input.focus();
 }
 
-// ── SAVE CURRENT CHAT ─────────────────────────────────────────────────────────
+// ── SAVE CURRENT CHAT (local history only — the server saves its own) ────────
 
 function saveCurrentChat() {
+  if (serverHistory) return;
   if (!currentChatId || _pendingMessages.length === 0) return;
   const existing = chatSessions.find(s => s.id === currentChatId);
   if (existing) {
@@ -458,14 +577,18 @@ function appendUserBubble(text) {
   return el;
 }
 
-function appendAiBubble(text, sources, suggestions, needsClarification) {
+const THUMB_UP = '<svg viewBox="0 0 24 24"><path d="M2 21h4V9H2v12zm20-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L13.17 1 6.59 7.59C6.22 7.95 6 8.45 6 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/></svg>';
+const THUMB_DOWN = '<svg viewBox="0 0 24 24"><path d="M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2zm4 0v12h4V3h-4z"/></svg>';
+
+function _aiBubbleInner(text, sources, suggestions, needsClarification, messageId, rating) {
   let sourcesHTML = '';
   if (!needsClarification && sources && sources.length > 0) {
     sourcesHTML = '<div class="source-pills">';
     sources.forEach(src => {
-      sourcesHTML += `<a href="${escapeHtml(safeUrl(src.drive_url))}" target="_blank" rel="noopener noreferrer" class="source-pill">
+      const where = src.location ? `<span class="source-loc">· ${escapeHtml(src.location)}</span>` : '';
+      sourcesHTML += `<a href="${escapeHtml(safeUrl(src.drive_url))}" target="_blank" rel="noopener noreferrer" class="source-pill" title="${escapeHtml(src.file_name)}${src.location ? ' — ' + escapeHtml(src.location) : ''}">
         <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm4 18H6V4h7v5h5v11z"/></svg>
-        ${escapeHtml(src.file_name)}
+        <span class="source-name">${escapeHtml(src.file_name)}</span>${where}
       </a>`;
     });
     sourcesHTML += '</div>';
@@ -481,17 +604,31 @@ function appendAiBubble(text, sources, suggestions, needsClarification) {
     pillsHTML += '</div>';
   }
 
-  const el = document.createElement('div');
-  el.className = 'msg-group';
-  el.innerHTML = `
+  let feedbackHTML = '';
+  if (messageId && !needsClarification) {
+    const id = Number(messageId);
+    feedbackHTML = `<div class="feedback" data-id="${id}">
+      <button class="fb-btn${rating === 1 ? ' active' : ''}" title="Helpful" aria-label="Helpful" onclick="sendFeedback(this, 1)">${THUMB_UP}</button>
+      <button class="fb-btn${rating === -1 ? ' active' : ''}" title="Not helpful" aria-label="Not helpful" onclick="sendFeedback(this, -1)">${THUMB_DOWN}</button>
+    </div>`;
+  }
+
+  return `
     <div class="msg-ai">
-      <div class="ai-avatar"><span>O</span></div>
+      <div class="ai-avatar"><img src="onehope-logo.png" alt=""></div>
       <div class="msg-ai-content">
         <div class="ai-label">OneHope Assistant</div>
         <div class="msg-ai-bubble">${formatText(text)}${sourcesHTML}${pillsHTML}</div>
+        ${feedbackHTML}
       </div>
     </div>
   `;
+}
+
+function appendAiBubble(text, sources, suggestions, needsClarification, messageId, rating) {
+  const el = document.createElement('div');
+  el.className = 'msg-group';
+  el.innerHTML = _aiBubbleInner(text, sources, suggestions, needsClarification, messageId, rating);
   document.getElementById('messages').appendChild(el);
   scrollToBottom();
   return el;
@@ -502,7 +639,7 @@ function appendErrorBubble(message) {
   el.className = 'msg-group';
   el.innerHTML = `
     <div class="msg-ai">
-      <div class="ai-avatar"><span>O</span></div>
+      <div class="ai-avatar"><img src="onehope-logo.png" alt=""></div>
       <div class="msg-ai-content">
         <div class="ai-label">OneHope Assistant</div>
         <div class="error-bubble">
@@ -521,7 +658,7 @@ function addTypingIndicator() {
   el.className = 'typing-indicator';
   el.id = 'typingIndicator';
   el.innerHTML = `
-    <div class="ai-avatar"><span>O</span></div>
+    <div class="ai-avatar"><img src="onehope-logo.png" alt=""></div>
     <div class="typing-bubble"><span></span><span></span><span></span></div>
   `;
   document.getElementById('messages').appendChild(el);
@@ -531,6 +668,21 @@ function addTypingIndicator() {
 function removeTypingIndicator() {
   const el = document.getElementById('typingIndicator');
   if (el) el.remove();
+}
+
+// ── FEEDBACK ──────────────────────────────────────────────────────────────────
+
+async function sendFeedback(btn, rating) {
+  const box = btn.closest('.feedback');
+  if (!box) return;
+  try {
+    const res = await fetch(`${BACKEND_URL}/messages/${Number(box.dataset.id)}/feedback`, {
+      method: 'POST', headers: _authHeaders(), body: JSON.stringify({ rating }),
+    });
+    if (!res.ok) return;
+    box.querySelectorAll('.fb-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  } catch { /* offline — nothing recorded */ }
 }
 
 // ── SUGGESTIONS ───────────────────────────────────────────────────────────────
@@ -547,70 +699,144 @@ function sendSuggestionText(btn) {
   sendMessage();
 }
 
+// ── STREAMING ─────────────────────────────────────────────────────────────────
+// POST /chat/stream sends Server-Sent Events: "meta" (the sources), "delta"
+// (a piece of the answer), then "done" (the final answer, suggestions and ids)
+// or "error". Returns:
+//   { streamed: true }               the stream ran (the handlers saw the result)
+//   { fallback: true }               this server has no streaming — use /chat
+//   { response, data }               an ordinary error response (401, 429, …)
+
+async function _streamChat(body, handlers) {
+  let res;
+  try {
+    res = await fetch(`${BACKEND_URL}/chat/stream`, {
+      method: 'POST', headers: _authHeaders(), body: JSON.stringify(body),
+    });
+  } catch {
+    return { fallback: true };
+  }
+  if (res.status === 404 || res.status === 405) return { fallback: true };
+  const type = res.headers.get('content-type') || '';
+  if (!res.ok || !type.includes('text/event-stream') || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    return { response: res, data };
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finished = false;
+  const dispatch = (block) => {
+    let name = 'message';
+    const dataLines = [];
+    block.split('\n').forEach(line => {
+      if (line.startsWith('event:')) name = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+    });
+    if (!dataLines.length) return;
+    let data;
+    try { data = JSON.parse(dataLines.join('\n')); } catch { return; }
+    if (name === 'done' || name === 'error') finished = true;
+    if (handlers[name]) handlers[name](data);
+  };
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      let idx;
+      while ((idx = buffer.indexOf('\n\n')) !== -1) {
+        dispatch(buffer.slice(0, idx));
+        buffer = buffer.slice(idx + 2);
+      }
+    }
+    if (buffer.trim()) dispatch(buffer);
+  } catch { /* connection dropped — reported below */ }
+  if (!finished && handlers.error) handlers.error({ detail: 'The answer was cut short. Please try again.' });
+  return { streamed: true };
+}
+
+// While an answer is still arriving, "**bold" may not have its closing "**"
+// yet; close it for display so raw asterisks don't flash on screen.
+function _closeOpenBold(text) {
+  return ((text.match(/\*\*/g) || []).length % 2) ? text + '**' : text;
+}
+
 // ── MAIN SEND ─────────────────────────────────────────────────────────────────
 
-async function sendMessage() {
+// retryText: resend a question already shown (after signing in again).
+async function sendMessage(retryText) {
   if (isLoading) return;
   const input = document.getElementById('userInput');
   const sendBtn = document.getElementById('sendBtn');
-  const userText = input.value.trim();
+  const isRetry = typeof retryText === 'string';
+  const userText = (isRetry ? retryText : input.value).trim();
   if (!userText) return;
 
-  if (!currentChatId) {
-    currentChatId = 'chat_' + Date.now();
+  if (!currentChatTitle) {
     currentChatTitle = userText.substring(0, 40) + (userText.length > 40 ? '…' : '');
-    _pendingMessages = [];
     document.getElementById('topbarTitle').textContent = currentChatTitle;
+  }
+  if (!currentChatId && !serverHistory) {
+    currentChatId = 'chat_' + Date.now();
+    _pendingMessages = [];
   }
 
   hideWelcome();
-  input.value = '';
-  input.style.height = 'auto';
+  if (!isRetry) {
+    input.value = '';
+    input.style.height = 'auto';
+    appendUserBubble(userText);
+    _pendingMessages.push({ role: 'user', content: userText });
+  }
   sendBtn.disabled = true;
   isLoading = true;
-
-  appendUserBubble(userText);
-  _pendingMessages.push({ role: 'user', content: userText });
   addTypingIndicator();
 
+  const body = { message: userText, conversation_history: conversationHistory };
+  if (serverHistory) body.conversation_id = currentChatId || 'new';
+
+  let liveEl = null;     // the answer bubble while it streams in
+  let liveText = '';
+  let meta = { sources: [] };
+
   try {
-    const response = await fetch(`${BACKEND_URL}/chat`, {
-      method: 'POST',
-      headers: _authHeaders(),
-      body: JSON.stringify({
-        message: userText,
-        conversation_history: conversationHistory
-      })
+    const result = await _streamChat(body, {
+      meta: (data) => { meta = data; },
+      delta: (data) => {
+        if (!liveEl) {
+          removeTypingIndicator();
+          liveEl = appendAiBubble('', [], [], false);
+          liveEl.querySelector('.msg-ai-bubble').classList.add('streaming');
+        }
+        liveText += data.text || '';
+        liveEl.querySelector('.msg-ai-bubble').innerHTML = formatText(_closeOpenBold(liveText));
+        scrollToBottom();
+      },
+      done: (data) => {
+        removeTypingIndicator();
+        _finishAnswer(userText, data, liveEl);
+      },
+      error: (data) => {
+        removeTypingIndicator();
+        if (liveEl) liveEl.querySelector('.msg-ai-bubble').classList.remove('streaming');
+        appendErrorBubble(data.detail || 'An error occurred on the server.');
+      },
     });
 
-    const data = await response.json().catch(() => ({}));
-    removeTypingIndicator();
-
-    if (response.status === 401) {
-      // Token expired — prompt re-sign-in
-      localStorage.removeItem('onehope_auth');
-      appendErrorBubble('Your session has expired. Please refresh the page and sign in again.');
-    } else if (response.status === 403) {
-      appendErrorBubble(data.detail || 'Your account does not have access to the Resource Centre.');
-    } else if (response.status === 429) {
-      appendErrorBubble(data.detail || "You're sending messages too quickly. Please wait a moment.");
-    } else if (!response.ok) {
-      appendErrorBubble(data.detail || 'An error occurred on the server.');
-    } else {
-      const replyText = data.answer || "Sorry, I couldn't generate a response.";
-      const sources = data.sources || [];
-      const suggestions = data.suggestions || [];
-      const needsClarification = data.needs_clarification || false;
-
-      conversationHistory.push({ role: 'user', content: userText });
-      conversationHistory.push({ role: 'model', content: replyText });
-      if (conversationHistory.length > 20) conversationHistory = conversationHistory.slice(-20);
-
-      appendAiBubble(replyText, sources, suggestions, needsClarification);
-      _pendingMessages.push({ role: 'ai', content: replyText, sources });
-
-      saveCurrentChat();
-      renderSidebar();
+    if (result.fallback) {
+      // Older server without streaming: one request, whole answer.
+      const response = await fetch(`${BACKEND_URL}/chat`, {
+        method: 'POST', headers: _authHeaders(), body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(() => ({}));
+      removeTypingIndicator();
+      if (response.ok) _finishAnswer(userText, data, null);
+      else _showErrorResponse(response, data, userText);
+    } else if (result.response) {
+      removeTypingIndicator();
+      _showErrorResponse(result.response, result.data, userText);
     }
   } catch (err) {
     removeTypingIndicator();
@@ -620,6 +846,52 @@ async function sendMessage() {
   sendBtn.disabled = false;
   isLoading = false;
   input.focus();
+}
+
+// Shows the finished answer (streamed or not) and records it.
+function _finishAnswer(userText, data, liveEl) {
+  const replyText = data.answer || "Sorry, I couldn't generate a response.";
+  const sources = data.sources || [];
+  const suggestions = data.suggestions || [];
+  const needsClarification = data.needs_clarification || false;
+
+  if (liveEl) {
+    liveEl.innerHTML = _aiBubbleInner(replyText, sources, suggestions, needsClarification, data.message_id, null);
+    scrollToBottom();
+  } else {
+    appendAiBubble(replyText, sources, suggestions, needsClarification, data.message_id, null);
+  }
+
+  if (serverHistory && data.conversation_id) {
+    const isNew = currentChatId !== data.conversation_id;
+    currentChatId = data.conversation_id;
+    if (isNew) refreshServerSidebar();
+    return;
+  }
+
+  conversationHistory.push({ role: 'user', content: userText });
+  conversationHistory.push({ role: 'model', content: replyText });
+  if (conversationHistory.length > 20) conversationHistory = conversationHistory.slice(-20);
+  _pendingMessages.push({ role: 'ai', content: replyText, sources });
+  saveCurrentChat();
+  renderSidebar();
+}
+
+function _showErrorResponse(response, data, userText) {
+  if (response.status === 401 && AUTH_ENABLED) {
+    // Session expired: sign in again, then the question is sent automatically.
+    localStorage.removeItem('onehope_auth');
+    _googleIdToken = null;
+    _retryAfterSignIn = userText;
+    appendErrorBubble('Your session has expired. Sign in again and your question will be sent automatically.');
+    showSignIn('Your session expired. Please sign in again to continue.');
+  } else if (response.status === 403) {
+    appendErrorBubble(data.detail || 'Your account does not have access to the Resource Centre.');
+  } else if (response.status === 429) {
+    appendErrorBubble(data.detail || "You're sending messages too quickly. Please wait a moment.");
+  } else {
+    appendErrorBubble(data.detail || 'An error occurred on the server.');
+  }
 }
 
 // ── TEXTAREA AUTO-RESIZE ──────────────────────────────────────────────────────
@@ -645,7 +917,7 @@ fetch(`${BACKEND_URL}/`)
     const count = data.docs_indexed || data.chunks_indexed || 0;
     const label = document.getElementById('statusLabel');
     if (label) label.textContent = `${count} docs`;
-    console.log(`✅ Backend connected. Chunks indexed: ${count}`);
+    console.log(`✅ Backend connected. Documents indexed: ${count}`);
   })
   .catch(() => {
     const pill = document.getElementById('statusPill');

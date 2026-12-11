@@ -3,15 +3,14 @@ Tests for the Drive → store sync, using an in-memory fake of the Drive API.
 Set TEST_DATABASE_URL=postgresql://... to also run the store tests on Postgres.
 """
 
-import os
 import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-import drive_sync
-import main
-from doc_store import DocStore, INDEXED, MEDIA, UNSUPPORTED, TOO_LARGE, EMPTY, ERROR
+from app.db.store import INDEXED, MEDIA, UNSUPPORTED, TOO_LARGE, EMPTY, ERROR
+from app.drive import sync as drive_sync
+from tests.conftest import BACKENDS, make_services, make_settings
 
 FOLDER = drive_sync.FOLDER_MIME
 SHORTCUT = drive_sync.SHORTCUT_MIME
@@ -76,16 +75,31 @@ class FakeDrive:
         return text or ""
 
 
+def as_sections(extract):
+    """Wraps a text-returning fake extractor in the sections format."""
+    return lambda *a: [(None, extract(*a))]
+
+
 @pytest.fixture
 def drive(monkeypatch):
     fake = FakeDrive()
-    monkeypatch.setattr(drive_sync, "extract_text", fake.extract)
+    monkeypatch.setattr(drive_sync, "extract_sections", as_sections(fake.extract))
     return fake
 
 
 @pytest.fixture
-def store(tmp_path):
-    return DocStore(f"sqlite:///{tmp_path / 'sync.db'}")
+def store(make_store):
+    return make_store("sqlite", "sync.db")
+
+
+FOLDER_SETTINGS = make_settings(drive_folder_id="root")
+
+
+@pytest.fixture
+def drive_service(drive, monkeypatch):
+    """Makes sync_from_env (and the worker) use the fake Drive."""
+    monkeypatch.setattr(drive_sync, "get_drive_service", lambda *a: drive)
+    return drive
 
 
 def sync(store, drive, **kwargs):
@@ -167,22 +181,21 @@ def test_second_sync_only_touches_changes(store, drive):
     assert drive.extract_calls == [] and result.unchanged == 3 and not result.changed
 
 
-def test_quiet_sync_never_touches_the_database(store, drive, monkeypatch):
+def test_quiet_sync_never_touches_the_database(store, drive_service):
     """Lets a free Neon/Supabase database sleep between real changes."""
     from sqlalchemy import event
-    monkeypatch.setenv("DRIVE_FOLDER_ID", "root")
-    monkeypatch.setattr(drive_sync, "get_drive_service", lambda: drive)
+    drive = drive_service
     drive.add("a", "A.pdf", text=LONG)
-    drive_sync.sync_from_env(store)
+    drive_sync.sync_from_env(store, settings=FOLDER_SETTINGS)
 
     queries = []
     event.listen(store.engine, "before_cursor_execute", lambda *a, **k: queries.append(a[2]))
     for _ in range(3):
-        drive_sync.sync_from_env(store)
+        drive_sync.sync_from_env(store, settings=FOLDER_SETTINGS)
     assert queries == []
 
     drive.add("b", "B.pdf", text=LONG)                   # a real change does write
-    drive_sync.sync_from_env(store)
+    drive_sync.sync_from_env(store, settings=FOLDER_SETTINGS)
     assert queries
 
 
@@ -197,7 +210,7 @@ def test_file_that_crashed_the_server_is_skipped_after_restart(store, drive, mon
         if file_id == "huge":
             raise SystemExit("killed")          # like the OS killing the process
         return LONG
-    monkeypatch.setattr(drive_sync, "extract_text", die_on_huge)
+    monkeypatch.setattr(drive_sync, "extract_sections", as_sections(die_on_huge))
     monkeypatch.setattr(drive_sync, "_crash_checked", False)
     marker_written = []
     real_set = store.set_state
@@ -211,7 +224,7 @@ def test_file_that_crashed_the_server_is_skipped_after_restart(store, drive, mon
     # "Restart": the marker is found, the file is marked and not read again.
     monkeypatch.setattr(drive_sync, "_crash_checked", False)
     drive.extract_calls.clear()
-    monkeypatch.setattr(drive_sync, "extract_text", drive.extract)
+    monkeypatch.setattr(drive_sync, "extract_sections", as_sections(drive.extract))
     sync(store, drive)
     snap = store.snapshot()["huge"]
     assert snap["status"] == TOO_LARGE
@@ -256,7 +269,7 @@ def test_failed_files_are_retried_later_not_every_run(store, drive):
     assert drive.extract_calls == []                     # too soon to retry
 
     with store.engine.begin() as conn:                   # pretend it failed 7 hours ago
-        from doc_store import documents
+        from app.db.schema import documents
         conn.execute(documents.update().values(
             synced_at=datetime.now(timezone.utc) - timedelta(hours=drive_sync.ERROR_RETRY_HOURS + 1)))
     store._snapshot = None                               # edited behind the store's back
@@ -284,73 +297,62 @@ def test_search_refreshes_in_batches_during_big_syncs(store, drive, monkeypatch)
     assert batches == [3, 6]
 
 
-def test_sync_from_env_records_result_and_errors(store, drive, monkeypatch):
-    monkeypatch.setenv("DRIVE_FOLDER_ID", "root")
-    monkeypatch.setattr(drive_sync, "get_drive_service", lambda: drive)
+def test_sync_from_env_records_result_and_errors(store, drive_service):
+    drive = drive_service
     drive.add("a", "A.pdf", text=LONG)
-    drive_sync.sync_from_env(store)
+    drive_sync.sync_from_env(store, settings=FOLDER_SETTINGS)
     assert '"added": 1' in store.get_state("last_sync")
 
     drive.items.clear()
     with pytest.raises(RuntimeError):
-        drive_sync.sync_from_env(store)
+        drive_sync.sync_from_env(store, settings=FOLDER_SETTINGS)
     assert "empty" in store.get_state("last_sync")
 
 
-def test_configured_source_prefers_folder(monkeypatch):
-    monkeypatch.delenv("DRIVE_FOLDER_ID", raising=False)
-    monkeypatch.delenv("SHEET_CSV_URL", raising=False)
-    assert drive_sync.configured_source() is None
-    monkeypatch.setenv("SHEET_CSV_URL", "https://example.com/sheet.csv")
-    assert drive_sync.configured_source() == "sheet"
-    monkeypatch.setenv("DRIVE_FOLDER_ID", "abc")
-    assert drive_sync.configured_source() == "folder"
+def test_configured_source_prefers_folder():
+    assert drive_sync.configured_source(make_settings()) is None
+    sheet = make_settings(sheet_csv_url="https://example.com/sheet.csv")
+    assert drive_sync.configured_source(sheet) == "sheet"
+    both = make_settings(sheet_csv_url="https://example.com/sheet.csv", drive_folder_id="abc")
+    assert drive_sync.configured_source(both) == "folder"
 
 
 # ── END TO END: new upload becomes answerable ────────────────────────────────
 
-def test_new_drive_upload_becomes_searchable(store, drive, monkeypatch):
-    monkeypatch.setenv("DRIVE_FOLDER_ID", "root")
-    monkeypatch.setattr(drive_sync, "get_drive_service", lambda: drive)
-    monkeypatch.setattr(main, "_store", store)
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_new_drive_upload_becomes_searchable(backend, make_store, drive_service):
+    drive = drive_service
+    services = make_services(make_store(backend), drive_folder_id="root")
     drive.add("a", "Existing.pdf", text=LONG)
-    main.run_sync()
-    assert main._index.search("zanzibar outreach") == []
+    services.sync.run()
+    assert services.library.search("zanzibar outreach") == []
 
     drive.add("z", "Zanzibar Outreach Report.pdf",
               text="The Zanzibar outreach report describes the island programme in detail. " * 3)
-    main.run_sync()
-    hits = main._index.search("zanzibar outreach")
+    services.sync.run()
+    hits = services.library.search("zanzibar outreach")
     assert hits and hits[0]["file_name"] == "Zanzibar Outreach Report.pdf"
-    assert not main._sync_progress["running"]
+    assert not services.sync.progress["running"]
 
 
-def test_overlapping_syncs_are_skipped(store, drive, monkeypatch):
-    monkeypatch.setattr(main, "_store", store)
+def test_overlapping_syncs_are_skipped(store, monkeypatch):
+    from app.sync import runner
+    services = make_services(store)
     called = []
-    monkeypatch.setattr(main, "sync_from_env", lambda *a, **k: called.append(1))
-    main._sync_lock.acquire()
+    monkeypatch.setattr(runner, "sync_from_env", lambda *a, **k: called.append(1))
+    services.sync.lock.acquire()
     try:
-        main.run_sync()
+        services.sync.run()
     finally:
-        main._sync_lock.release()
+        services.sync.lock.release()
     assert called == []
 
 
 # ── STORE (SQLite always; Postgres when TEST_DATABASE_URL is set) ────────────
 
-STORE_URLS = ["sqlite"] + (["postgres"] if os.environ.get("TEST_DATABASE_URL") else [])
-
-
-@pytest.fixture(params=STORE_URLS)
-def any_store(request, tmp_path):
-    if request.param == "sqlite":
-        yield DocStore(f"sqlite:///{tmp_path / 's.db'}")
-        return
-    s = DocStore(os.environ["TEST_DATABASE_URL"])
-    from doc_store import metadata
-    yield s
-    metadata.drop_all(s.engine)
+@pytest.fixture(params=BACKENDS)
+def any_store(request, make_store):
+    return make_store(request.param, "s.db")
 
 
 def test_store_roundtrip(any_store):
@@ -376,7 +378,7 @@ def test_store_roundtrip(any_store):
 
 
 def test_database_url_normalisation():
-    from doc_store import normalise_database_url as n
+    from app.db.store import normalise_database_url as n
     assert n("postgres://u:p@h/db").startswith("postgresql+psycopg://")
     assert n("postgresql://u:p@h/db?sslmode=require") == "postgresql+psycopg://u:p@h/db?sslmode=require"
     assert n("").startswith("sqlite:///")

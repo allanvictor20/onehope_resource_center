@@ -49,16 +49,14 @@ body {
   gap: 10px;
 }
 .logo-circle {
-  width: 36px; height: 36px;
-  background: var(--orange);
+  width: 40px; height: 40px;
+  background: white;
   border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   flex-shrink: 0;
-  font-family: 'Lora', serif;
-  font-size: 18px;
-  color: white;
-  font-weight: 600;
+  overflow: hidden;
 }
+.logo-circle img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .logo-text { display: flex; flex-direction: column; }
 .logo-text .brand { font-size: 15px; font-weight: 700; color: white; letter-spacing: -0.3px; }
 .logo-text .brand span { color: var(--orange); }
@@ -245,13 +243,15 @@ body {
 }
 .welcome-icon {
   width: 72px; height: 72px;
-  background: linear-gradient(135deg, var(--navy), var(--navy-light));
+  background: white;
+  border: 1px solid rgba(0,59,113,0.12);
+  overflow: hidden;
   border-radius: 24px;
   display: flex; align-items: center; justify-content: center;
   margin-bottom: 20px;
   box-shadow: 0 8px 24px rgba(0,59,113,0.25);
 }
-.welcome-icon span { font-family: 'Lora', serif; font-size: 32px; color: white; font-weight: 600; }
+.welcome-icon img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .welcome-screen h2 { font-family: 'Lora', serif; font-size: 26px; font-weight: 600; color: var(--navy); margin-bottom: 10px; line-height: 1.3; }
 .welcome-screen h2 em { color: var(--orange); font-style: normal; }
 .welcome-screen p { font-size: 14px; color: var(--text-muted); line-height: 1.7; margin-bottom: 28px; font-weight: 300; }
@@ -314,13 +314,15 @@ body {
 .ai-avatar {
   width: 32px; height: 32px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--navy), var(--navy-light));
+  background: white;
+  border: 1px solid rgba(0,59,113,0.12);
+  overflow: hidden;
   display: flex; align-items: center; justify-content: center;
   flex-shrink: 0;
   margin-top: 2px;
   box-shadow: 0 2px 8px rgba(0,59,113,0.2);
 }
-.ai-avatar span { font-family: 'Lora', serif; font-size: 14px; color: white; font-weight: 600; }
+.ai-avatar img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .msg-ai-content { flex: 1; min-width: 0; }
 .ai-label { font-size: 11px; font-weight: 600; color: var(--navy); margin-bottom: 6px; letter-spacing: 0.2px; }
 .msg-ai-bubble {
@@ -669,3 +671,38 @@ textarea::placeholder { color: var(--text-light); }
   color: #666666;
 }
 
+
+/* ── Answer feedback, page locations, streaming ───────────────────────────── */
+.source-pill .source-name { overflow: hidden; text-overflow: ellipsis; }
+.source-pill .source-loc { color: var(--orange); font-weight: 600; flex-shrink: 0; }
+.source-pill { max-width: 280px; }
+
+.feedback { display: flex; gap: 6px; margin-top: 6px; }
+.fb-btn {
+  width: 28px; height: 28px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.fb-btn svg { width: 15px; height: 15px; fill: #9aa5b4; }
+.fb-btn:hover { background: var(--navy-pale); }
+.fb-btn:hover svg { fill: var(--navy); }
+.fb-btn.active { background: var(--orange-pale); border-color: var(--orange-light); }
+.fb-btn.active svg { fill: var(--orange); }
+
+.msg-ai-bubble.streaming > p:last-child::after,
+.msg-ai-bubble.streaming > ul:last-child > li:last-child::after,
+.msg-ai-bubble.streaming > ol:last-child > li:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 7px; height: 14px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  background: var(--orange);
+  border-radius: 2px;
+  animation: blink 1s steps(2, start) infinite;
+}
+@keyframes blink { to { visibility: hidden; } }

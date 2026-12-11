@@ -1,0 +1,44 @@
+# Runs the backend tests on every pull request and every push to main:
+# once on SQLite and once on a Postgres database that has the pgvector
+# extension, including the search-by-meaning tests with the real model.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: onehope_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    defaults:
+      run:
+        working-directory: onehope-backend
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/onehope_test
+      RUN_EMBEDDING_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"          # the version Render runs (see .python-version)
+          cache: pip
+          cache-dependency-path: onehope-backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Cache the embedding model
+        uses: actions/cache@v6
+        with:
+          path: onehope-backend/.model_cache
+          key: embedding-model-bge-small-en-v1.5
+      - run: pytest -q
