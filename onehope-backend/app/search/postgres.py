@@ -10,8 +10,9 @@ Keyword search
   for fast lookup. A question is reduced the same way. Each of its words is
   weighted by how rare it is across the library — the inverse document
   frequency, the same idea the in-memory TF-IDF search uses — so a rare word
-  like "spark" counts for more than a common one like "training". Words in a
-  document's title count more than words in its body.
+  like "spark" counts for more than a common one like "training". A passage
+  scores mostly for containing each word at all, with smaller bonuses for the
+  word being in the document's title and for appearing often.
 
 Typos
   The same TermCorrector as the in-memory search adds the closest library word
@@ -41,6 +42,8 @@ logger = logging.getLogger(__name__)
 KEYWORD_CANDIDATES = 40
 VECTOR_CANDIDATES = 40
 MAX_QUERY_TERMS = 12
+TITLE_BONUS = 0.5
+REPEAT_BONUS = 0.5
 VOCABULARY_KEY = "vocabulary"
 
 
@@ -97,7 +100,14 @@ class PostgresSearch:
                 idf = math.log((1.0 + self.total_chunks) / (1.0 + df)) + 1.0     # smooth idf
                 params[f"w{i}"] = idf
                 weights.append(idf)
-                parts.append(f":w{i} * ts_rank(c.tsv, plainto_tsquery('simple', :t{i}))")
+                q = f"plainto_tsquery('simple', :t{i})"
+                # Per word: 1 for appearing at all, up to 0.5 more for being in
+                # the title, up to 0.5 more for appearing often. Presence
+                # dominates, so a word repeated 20 times can't outweigh a rarer
+                # word that appears once.
+                parts.append(f":w{i} * ((c.tsv @@ {q})::int"
+                             f" + {TITLE_BONUS} * (ts_rank(CAST('{{0,0,0,1}}' AS float4[]), c.tsv, {q}) > 0)::int"
+                             f" + {REPEAT_BONUS} * ts_rank(CAST('{{0,0,1,1}}' AS float4[]), c.tsv, {q}))")
             if not parts:
                 return []
             any_term = " || ".join(f"plainto_tsquery('simple', :t{i})"
@@ -111,7 +121,7 @@ class PostgresSearch:
                 LIMIT :n
             """), params).all()
         # Scale so a passage matching every word strongly scores near 1.
-        total = sum(weights) or 1.0
+        total = (sum(weights) or 1.0) * (1 + TITLE_BONUS + REPEAT_BONUS)
         out = []
         for r in rows:
             item = passage_dict(r)

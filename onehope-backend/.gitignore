@@ -22,3 +22,6 @@ Thumbs.db
 # Indexer temp file / test cache
 search_index.json.tmp
 .pytest_cache/
+
+# Embedding model downloaded by fastembed (EMBEDDINGS=local)
+.model_cache/
