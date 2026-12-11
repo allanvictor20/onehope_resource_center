@@ -27,6 +27,7 @@ Meaning
 import json
 import logging
 import math
+import re
 import time
 from typing import Optional
 
@@ -34,6 +35,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from app.search.index import TermCorrector
+from app.search.tokens import _strip_accents
 from app.search.ranking import TOP_K_CHUNKS, reciprocal_rank_fusion, select_results
 from app.search.vectors import VectorStore, passage_dict
 
@@ -76,31 +78,56 @@ class PostgresSearch:
 
     # ── searching ─────────────────────────────────────────────────────────────
 
-    def _query_terms(self, conn, query: str) -> list:
-        """The question's lexemes, in Postgres's own form, stop words removed."""
-        rows = conn.execute(text("SELECT lexeme FROM unnest(to_tsvector('english', :q))"),
-                            {"q": query}).all()
-        return [r.lexeme for r in rows][:MAX_QUERY_TERMS]
+    def _term_groups(self, conn, query: str, alternatives: dict) -> list:
+        """The question's words as Postgres lexemes, one group per word: the
+        word plus its other spellings or typo corrections. A group counts as a
+        single word of the question, matched by any of its spellings — so a
+        document that happens to use both "catalyse" and "catalyze" doesn't
+        score as if it matched two words."""
+        raw = [w for w in re.findall(r"(?u)\b\w\w+\b", query.lower())]
+        words = list(dict.fromkeys(raw + [a for alts in alternatives.values() for a in alts]))
+        if not words:
+            return []
+        rows = conn.execute(text("""
+            SELECT w AS word, t.lexeme
+            FROM unnest(CAST(:words AS text[])) AS w,
+                 LATERAL unnest(to_tsvector('english', w)) AS t
+        """), {"words": words}).all()
+        lexemes = {}
+        for r in rows:
+            lexemes.setdefault(r.word, []).append(r.lexeme)
+        groups, seen = [], set()
+        for word in raw:
+            group = set(lexemes.get(word, []))
+            for alt in alternatives.get(_strip_accents(word), []):
+                group |= set(lexemes.get(alt, []))
+            key = frozenset(group)
+            if group and key not in seen:
+                seen.add(key)
+                groups.append(sorted(group))
+        return groups[:MAX_QUERY_TERMS]
 
-    def keyword(self, query: str, limit: int = KEYWORD_CANDIDATES) -> list:
+    def keyword(self, query: str, limit: int = KEYWORD_CANDIDATES, alternatives: Optional[dict] = None) -> list:
         if not query.strip() or not self.total_chunks:
             return []
         with self.engine.connect() as conn:
-            terms = self._query_terms(conn, query)
-            if not terms:
+            groups = self._term_groups(conn, query, alternatives or {})
+            if not groups:
                 return []
-            params, weights, parts = {"n": limit}, [], []
-            for i, term in enumerate(terms):
-                params[f"t{i}"] = term
-                df = conn.execute(text(
-                    f"SELECT count(*) FROM chunks WHERE tsv @@ plainto_tsquery('simple', :t{i})"),
-                    {f"t{i}": term}).scalar_one()
+            params, weights, parts, matchers = {"n": limit}, [], [], []
+            for i, group in enumerate(groups):
+                names = []
+                for j, lexeme in enumerate(group):
+                    params[f"t{i}_{j}"] = lexeme
+                    names.append(f"plainto_tsquery('simple', :t{i}_{j})")
+                q = "(" + " || ".join(names) + ")"
+                df = conn.execute(text(f"SELECT count(*) FROM chunks WHERE tsv @@ {q}"), params).scalar_one()
                 if not df:
                     continue
                 idf = math.log((1.0 + self.total_chunks) / (1.0 + df)) + 1.0     # smooth idf
                 params[f"w{i}"] = idf
                 weights.append(idf)
-                q = f"plainto_tsquery('simple', :t{i})"
+                matchers.append(q)
                 # Per word: 1 for appearing at all, up to 0.5 more for being in
                 # the title, up to 0.5 more for appearing often. Presence
                 # dominates, so a word repeated 20 times can't outweigh a rarer
@@ -110,13 +137,11 @@ class PostgresSearch:
                              f" + {REPEAT_BONUS} * ts_rank(CAST('{{0,0,1,1}}' AS float4[]), c.tsv, {q}))")
             if not parts:
                 return []
-            any_term = " || ".join(f"plainto_tsquery('simple', :t{i})"
-                                   for i in range(len(terms)) if f"w{i}" in params)
             rows = conn.execute(text(f"""
                 SELECT c.id AS chunk_id, c.text, c.location, d.name, d.drive_url, d.folder,
                        ({' + '.join(parts)}) AS score
                 FROM chunks c JOIN documents d ON d.file_id = c.file_id
-                WHERE c.tsv @@ ({any_term})
+                WHERE c.tsv @@ ({' || '.join(matchers)})
                 ORDER BY score DESC, c.id
                 LIMIT :n
             """), params).all()
@@ -143,7 +168,7 @@ class PostgresSearch:
         if not query.strip():
             return []
         t0 = time.time()
-        keyword = self.keyword(self.corrector.expand(query))
+        keyword = self.keyword(query, alternatives=self.corrector.alternatives(query))
         meaning = self.meaning(query)
         ranked = reciprocal_rank_fusion(keyword, meaning) if meaning else keyword
         results = select_results(ranked, top_k)

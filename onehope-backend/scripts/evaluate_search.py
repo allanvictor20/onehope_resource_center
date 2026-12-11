@@ -148,8 +148,10 @@ def comparison_text(keyword_only: Report, with_meaning: Report) -> str:
         lines.append("\nTop 3 sources where the right file wasn't first (with meaning search):")
         for question, rank in not_first:
             lines.append(f"  {_rank(rank)}  {question}")
-            lines += [f"        {i}. {name}  [{why}]" for i, (name, why) in
-                      enumerate(with_meaning.top.get(question, []), 1)]
+            for label, report in (("keyword only", keyword_only), ("with meaning", with_meaning)):
+                top = report.top.get(question, [])
+                lines.append(f"        {label}: " + "; ".join(f"{i}. {name} [{why}]"
+                                                          for i, (name, why) in enumerate(top, 1)))
     misses = with_meaning.misses
     if misses:
         lines.append("\nStill not found with meaning search:")
