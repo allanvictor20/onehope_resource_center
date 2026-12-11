@@ -44,6 +44,9 @@ class Turn:
     kind: Optional[str]
     history: list = field(default_factory=list)
     context_block: str = ""
+    # Why each source was chosen ("list", "language", "title", "passage") —
+    # for the search evaluation report; not sent to the browser.
+    source_origins: list = field(default_factory=list)
 
     def model_messages(self, streaming: bool = False) -> list:
         template = STREAM_SYSTEM_PROMPT if streaming else SYSTEM_PROMPT
@@ -111,12 +114,16 @@ def prepare_turn(message: str, history: list, library, llm=None) -> Turn:
     # documents that merely mention "OneHope" don't crowd the links.
     max_sources = min(len(listed), MAX_LISTED) if listed else MAX_SOURCES
     sources, seen = [], set()
-    for item in listed + in_language + used_chunks + catalog_hits:
+    origins = []
+    tagged = ([(e, "list") for e in listed] + [(e, "language") for e in in_language]
+              + [(c, "passage") for c in used_chunks] + [(e, "title") for e in catalog_hits])
+    for item, origin in tagged:
         key = doc_key(item["file_name"])
         url = item.get("drive_url", "")
         if not url or key in seen or len(sources) >= max_sources:
             continue
         seen.add(key)
+        origins.append(origin)
         source = {"file_name": display_name(item["file_name"]), "drive_url": url,
                   "folder": item.get("folder") or "General"}
         if item.get("location"):
@@ -127,4 +134,5 @@ def prepare_turn(message: str, history: list, library, llm=None) -> Turn:
         message=message, search_query=search_query, sources=sources, used_chunks=used_chunks,
         catalog_hits=catalog_hits, listed=listed, kind=kind, history=list(history),
         context_block=build_context_block(doc_context, catalog_hits, listed, kind),
+        source_origins=origins,
     )

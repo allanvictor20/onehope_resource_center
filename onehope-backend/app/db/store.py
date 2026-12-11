@@ -22,7 +22,7 @@ from sqlalchemy import create_engine, delete, func, insert, select, update
 
 from app.config import BACKEND_DIR, get_settings
 from app.core.chunking import chunk_sections
-from app.core.text import display_name
+from app.core.text import searchable_title
 from app.db.migrate import upgrade_database
 from app.db.schema import chunks, documents, sync_state
 from app.search.tokens import tokenize
@@ -123,7 +123,7 @@ class DocStore:
             conn.execute(update(documents).where(documents.c.file_id == file_id)
                          .values(name=_clean_text(name), folder=_clean_text(folder), drive_url=drive_url))
             conn.execute(update(chunks).where(chunks.c.file_id == file_id)
-                         .values(title=display_name(_clean_text(name))))
+                         .values(title=searchable_title(_clean_text(name))))
         if self._snapshot is not None and file_id in self._snapshot:
             self._snapshot[file_id].update(name=_clean_text(name), folder=_clean_text(folder), drive_url=drive_url)
 
@@ -207,6 +207,25 @@ class DocStore:
             logger.info(f"Created passages for {len(ids)} documents stored before passages existed")
         return len(ids)
 
+    def refresh_chunk_titles(self) -> int:
+        """Brings every passage's search title up to date with how titles are
+        prepared now (see searchable_title). Returns how many documents changed."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(documents.c.file_id, documents.c.name, chunks.c.title)
+                .join(chunks, chunks.c.file_id == documents.c.file_id).distinct()).all()
+        stale = {}
+        for r in rows:
+            wanted = searchable_title(_clean_text(r.name))
+            if r.title != wanted:
+                stale[r.file_id] = wanted
+        for file_id, title in stale.items():
+            with self.engine.begin() as conn:
+                conn.execute(update(chunks).where(chunks.c.file_id == file_id).values(title=title))
+        if stale:
+            logger.info(f"Updated the search titles of {len(stale)} documents")
+        return len(stale)
+
     def chunk_count(self) -> int:
         with self.engine.connect() as conn:
             return conn.execute(select(func.count()).select_from(chunks)).scalar_one()
@@ -253,7 +272,7 @@ def _passages_for(doc: dict, row: dict) -> list:
     slides) when the caller has them, otherwise the plain text."""
     sections = doc.get("sections") or [(None, row["text"])]
     sections = [(label, _clean_text(text)) for label, text in sections]
-    title = display_name(row["name"])
+    title = searchable_title(row["name"])
     return [{"file_id": row["file_id"], "ordinal": p["ordinal"], "title": title,
              "location": p["location"], "text": p["text"]}
             for p in chunk_sections(sections) if p["text"].strip()]

@@ -92,7 +92,7 @@ def test_existing_database_is_adopted_and_backfilled(backend, tmp_path):
         assert after_sync(store, changed=False, first_run=True)    # backfills
         passages = _passages(store, "old-1")
         assert [p["text"] for p in passages] == chunk_text(words)
-        assert all(p["title"] == "Old Manual.pdf" and p["location"] is None for p in passages)
+        assert all(p["title"] == "Old Manual" and p["location"] is None for p in passages)
         assert _passages(store, "old-film") == []
 
         DocStore(url).engine.dispose()          # opening again is a no-op
@@ -111,10 +111,10 @@ def test_passages_follow_the_document(store):
     passages = _passages(store, "d")
     assert [p["text"] for p in passages] == chunk_text(joined)
     assert [p["location"] for p in passages] == ["Pages 1–2", "Pages 2–3"]
-    assert passages[0]["title"] == "Manual.pdf"
+    assert passages[0]["title"] == "Manual"
 
     store.update_metadata("d", "Renamed Manual.pdf", "G", "u")
-    assert {p["title"] for p in _passages(store, "d")} == {"Renamed Manual.pdf"}
+    assert {p["title"] for p in _passages(store, "d")} == {"Renamed Manual"}
 
     store.upsert(_doc("d", "Renamed Manual.pdf", "short new text " * 30))
     assert [p["text"] for p in _passages(store, "d")] == chunk_text("short new text " * 30)
@@ -220,3 +220,19 @@ def test_browser_chats_can_be_imported(store):
     (only,) = chats.list_for("ann@onehope.net")
     assert only["title"] == "Films"
     assert [m["content"] for m in chats.get("ann@onehope.net", only["id"])["messages"]] == ["films?", "Lumo"]
+
+
+def test_search_titles_split_joined_words_and_are_refreshed(store):
+    from app.core.text import searchable_title
+    assert searchable_title("CatalyzeExpressionVDSApril2025.pdf") == \
+        "Catalyze Expression VDS April 2025 CatalyzeExpressionVDSApril2025"
+    assert searchable_title("📄 02_What is 1for50.pptx") == "02 What is 1 for 50 02_What is 1for50"
+    assert searchable_title("Lumo Trailer.mp4") == "Lumo Trailer"
+
+    store.upsert(_doc("c", "CatalyzeExpressionVDSApril2025.pdf", "Expressions of the value development scale. " * 30))
+    assert {p["title"] for p in _passages(store, "c")} == {searchable_title("CatalyzeExpressionVDSApril2025.pdf")}
+    with store.engine.begin() as conn:                 # as stored by the previous version
+        conn.execute(chunks.update().values(title="CatalyzeExpressionVDSApril2025.pdf"))
+    assert store.refresh_chunk_titles() == 1
+    assert store.refresh_chunk_titles() == 0             # nothing left to do
+    assert "catalyze" in store.build_vocabulary()

@@ -50,6 +50,7 @@ class Report:
     misses: list = field(default_factory=list)
     not_in_library: list = field(default_factory=list)
     ranks: dict = field(default_factory=dict)        # question → rank (None = not found)
+    top: dict = field(default_factory=dict)          # question → [(file name, why chosen)] top 3
 
     @property
     def mrr(self) -> float:
@@ -96,7 +97,9 @@ def evaluate(questions: list, library, known_names: Optional[list] = None) -> Re
             report.not_in_library.append((question, " | ".join(expected)))
             continue
         report.total += 1
-        names = [s["file_name"] for s in prepare_turn(question, [], library).sources]
+        turn = prepare_turn(question, [], library)
+        names = [s["file_name"] for s in turn.sources]
+        report.top[question] = list(zip(names, turn.source_origins))[:3]
         rank = next((i for i, name in enumerate(names, 1) if any(e in name.lower() for e in expected)), None)
         report.ranks[question] = rank
         report.reciprocal_ranks.append(1.0 / rank if rank else 0.0)
@@ -140,7 +143,14 @@ def comparison_text(keyword_only: Report, with_meaning: Report) -> str:
         else:
             mark = "↓ "
         lines.append(f"  {mark}{_rank(before):>3} → {_rank(after):<3}  {question}")
-    misses = [m for m in with_meaning.misses]
+    not_first = [(q, r) for q, r in with_meaning.ranks.items() if r != 1]
+    if not_first:
+        lines.append("\nTop 3 sources where the right file wasn't first (with meaning search):")
+        for question, rank in not_first:
+            lines.append(f"  {_rank(rank)}  {question}")
+            lines += [f"        {i}. {name}  [{why}]" for i, (name, why) in
+                      enumerate(with_meaning.top.get(question, []), 1)]
+    misses = with_meaning.misses
     if misses:
         lines.append("\nStill not found with meaning search:")
         lines += [f"  - {q}  (expected: {e}; got: {', '.join(got[:3]) or 'nothing'})" for q, e, got in misses]

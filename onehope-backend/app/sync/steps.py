@@ -36,7 +36,8 @@ def after_sync(store: DocStore, changed: bool, vectors=None, embedder=None,
     if not changed and not first_run:
         return False
     backfilled = store.backfill_chunks()
-    changed = changed or bool(backfilled)
+    retitled = store.refresh_chunk_titles()
+    changed = changed or bool(backfilled) or bool(retitled)
     # The in-memory search (SQLite) builds its own vocabulary.
     if not store.is_sqlite and (changed or store.get_state(VOCABULARY_KEY) is None):
         store.set_state(VOCABULARY_KEY, json.dumps(store.build_vocabulary()))

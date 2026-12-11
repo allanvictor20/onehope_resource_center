@@ -431,3 +431,19 @@ def test_british_spelling_finds_american_titled_resources(backend, make_store):
     assert hits and hits[0]["file_name"] == "Catalyze Facilitator Guide.pdf"
     body = client_for(services).post("/chat", json={"message": "What is Catalyse?"}).json()
     assert body["sources"][0]["file_name"] == "Catalyze Facilitator Guide.pdf"
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_run_together_titles_are_found_by_their_words(backend, make_store):
+    docs = [_doc("cz", "CatalyzeExpressionVDSApril2025.pdf",
+                 "Expressions of the value development scale for each age group. " + FILLER),
+            _doc("survey", "AD Member Survey.pdf", "Members were asked about programmes. " + FILLER),
+            _doc("other", "Annual Notes.pdf", "We hope to catalyse partnerships next year. " + FILLER)]
+    services = _services(make_store, backend, docs)
+    names = [h["file_name"] for h in services.library.search("What is Catalyse?")]
+    if backend == "postgres":           # the live site: titles carry extra weight
+        assert names[0] == "CatalyzeExpressionVDSApril2025.pdf"
+    else:                               # local in-memory search: no title weighting
+        assert "CatalyzeExpressionVDSApril2025.pdf" in names[:2]
+    assert services.library.get_catalog().search("catalyze expression")[0]["file_name"] == \
+        "CatalyzeExpressionVDSApril2025.pdf"

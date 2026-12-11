@@ -10,7 +10,7 @@ from collections import Counter
 
 from app.core.kinds import (MAX_LISTED, _GENERIC_QUERY_WORDS, _KIND_WORDS, folder_matches_kind, kind_of,
                             names_language)
-from app.core.text import display_name, doc_key, is_junk_file
+from app.core.text import display_name, doc_key, is_junk_file, searchable_title
 from app.search.tokens import _strip_accents, tokenize
 
 CATALOG_MATCHES = 8
@@ -48,7 +48,7 @@ class Catalog:
         if not self.entries:
             return
         entries = self.entries
-        grams = [_char_ngrams(f"{display_name(e['file_name'])} {e['folder']} {e['details']}") for e in entries]
+        grams = [_char_ngrams(f"{searchable_title(e['file_name'])} {e['folder']} {e['details']}") for e in entries]
         df = Counter(g for doc in grams for g in doc)
         n = len(entries)
         self.idf = {g: math.log((1 + n) / (1 + c)) + 1 for g, c in df.items()}
@@ -114,7 +114,7 @@ class Catalog:
         language beat details that do."""
         if not languages or not self.entries:
             return []
-        in_title = [i for i, e in enumerate(self.entries) if names_language(display_name(e["file_name"]), languages)]
+        in_title = [i for i, e in enumerate(self.entries) if names_language(searchable_title(e["file_name"]), languages)]
         in_details = [i for i, e in enumerate(self.entries)
                       if i not in set(in_title) and names_language(e.get("details", ""), languages)]
         cleaned = _strip_generic(query)
