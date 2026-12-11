@@ -73,9 +73,62 @@ please tell know kind kinds type types got see access share send link links has 
 MAX_LISTED = 12
 
 
+# A question that names a kind of document is asking for that document, even if
+# it mentions a film: "the curriculum that goes with The God Man film" wants the
+# curriculum, not a list of videos.
+_DOCUMENT_WORDS = re.compile(
+    r"\b(curriculum|curricula|manuals?|guides?|guidebooks?|handbooks?|workbooks?|forms?|"
+    r"documents?|pdfs?|booklets?|books?|reports?|worksheets?|brochures?|leaflets?|flyers?|"
+    r"lesson plans?|transcripts?|scripts?)\b", re.I)
+
+# "How do I train leaders to show the Lumo films?" asks how to do something,
+# not which films exist — unless it also asks for a list.
+_INSTRUCTIONAL = re.compile(r"^\s*(how|why|explain|describe|what is the (purpose|point))\b", re.I)
+_LISTING = re.compile(r"\b(list|available|which|any|all|every|show me|how many|do (you|we) have|got)\b", re.I)
+
+
 def requested_kind(query: str):
-    """The media type a question asks for ("films in Luganda" → "video"), or None."""
-    for kind, pattern in _KIND_QUERY_PATTERNS.items():
-        if pattern.search(query or ""):
-            return kind
-    return None
+    """The media type a question asks for ("films in Luganda" → "video"), or None
+    when the question is really about a document or about how to do something."""
+    query = query or ""
+    kind = next((k for k, pattern in _KIND_QUERY_PATTERNS.items() if pattern.search(query)), None)
+    if kind is None:
+        return None
+    if _DOCUMENT_WORDS.search(query):
+        return None
+    if _INSTRUCTIONAL.match(query) and not _LISTING.search(query):
+        return None
+    return kind
+
+
+def folder_matches_kind(kind: str, folder: str) -> bool:
+    """True for a "Movie" folder when listing videos, a "Photos" folder for images…"""
+    pattern = _KIND_QUERY_PATTERNS.get(kind)
+    return bool(pattern and pattern.search(folder or ""))
+
+
+# ── LANGUAGE QUESTIONS ("what do we have in Luganda?") ────────────────────────
+# Titles often name the language of a version ("Luganda The GodMan…"). Without
+# special handling, passages that merely mention Uganda crowd those files out.
+
+LANGUAGES = (
+    "Luganda", "Luo", "Acholi", "Lango", "Alur", "Lugbara", "Madi", "Ateso", "Karamojong",
+    "Runyankole", "Runyankore", "Rukiga", "Rukiga-Runyankore", "Runyoro", "Rutooro", "Rutoro",
+    "Lusoga", "Lumasaba", "Lugisu", "Samia", "Kakwa", "Kumam", "Swahili", "Kiswahili",
+    "Kinyarwanda", "Kirundi", "Arabic", "French", "English",
+)
+_LANGUAGE_RE = re.compile(r"\b(" + "|".join(re.escape(l) for l in LANGUAGES) + r")\b", re.I)
+
+
+def requested_languages(query: str) -> list:
+    """Languages a question names, lower-case, in the order they appear."""
+    found = []
+    for m in _LANGUAGE_RE.finditer(query or ""):
+        lang = m.group(1).lower()
+        if lang not in found:
+            found.append(lang)
+    return found
+
+
+def names_language(text: str, languages: list) -> bool:
+    return any(lang in (m.group(1).lower() for m in _LANGUAGE_RE.finditer(text or "")) for lang in languages)

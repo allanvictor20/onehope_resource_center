@@ -8,7 +8,8 @@ images that have no text. Small (titles only), so it always lives in memory.
 import math
 from collections import Counter
 
-from app.core.kinds import MAX_LISTED, _GENERIC_QUERY_WORDS, _KIND_WORDS, kind_of
+from app.core.kinds import (MAX_LISTED, _GENERIC_QUERY_WORDS, _KIND_WORDS, folder_matches_kind, kind_of,
+                            names_language)
 from app.core.text import display_name, doc_key, is_junk_file
 from app.search.tokens import _strip_accents, tokenize
 
@@ -97,7 +98,31 @@ class Catalog:
             return []
         narrowing = _strip_generic(query, drop_kind_words=True)
         if not narrowing:
-            ordered = sorted(indices, key=lambda i: (self.entries[i]["folder"].lower(),
-                                                     display_name(self.entries[i]["file_name"]).lower()))
+            # Files kept in a folder named for the type come first: for "what
+            # movies do we have?", the films in "…/Movie/…" before meeting
+            # recordings that are technically videos too.
+            ordered = sorted(indices, key=lambda i: (
+                not folder_matches_kind(kind, self.entries[i]["folder"]),
+                self.entries[i]["folder"].lower(),
+                display_name(self.entries[i]["file_name"]).lower()))
             return self._pick([(1.0, i) for i in ordered], top_k, 0.0)
         return self._pick(self._scores(narrowing, indices), top_k, min_score)
+
+    def by_language(self, languages: list, query: str = "", top_k: int = 6) -> list:
+        """Files whose title (or sheet details) names one of the languages,
+        best match to the rest of the question first. Titles naming the
+        language beat details that do."""
+        if not languages or not self.entries:
+            return []
+        in_title = [i for i, e in enumerate(self.entries) if names_language(display_name(e["file_name"]), languages)]
+        in_details = [i for i, e in enumerate(self.entries)
+                      if i not in set(in_title) and names_language(e.get("details", ""), languages)]
+        cleaned = _strip_generic(query)
+        ranked = []
+        for group in (in_title, in_details):
+            scores = {i: 0.0 for i in group}
+            if cleaned and group:
+                scores.update({i: sc for sc, i in self._scores(cleaned, group)})
+            ranked += sorted(group, key=lambda i: (-scores[i], self.entries[i]["folder"].lower(),
+                                                   display_name(self.entries[i]["file_name"]).lower()))
+        return self._pick([(1.0, i) for i in ranked], top_k, 0.0)

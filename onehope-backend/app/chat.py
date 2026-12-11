@@ -18,7 +18,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Optional
 
-from app.core.kinds import MAX_LISTED, requested_kind
+from app.core.kinds import MAX_LISTED, _KIND_WORDS, requested_kind, requested_languages
+from app.search.catalog import _strip_generic
 from app.core.text import display_name, doc_key
 from app.llm.prompt import SYSTEM_PROMPT, STREAM_SYSTEM_PROMPT, build_context_block
 from app.search.context import build_context
@@ -29,6 +30,7 @@ MAX_SOURCES = 6
 MAX_HISTORY_TURNS = 10
 MAX_HISTORY_CHARS = 1500
 SHORT_FOLLOW_UP_WORDS = 4
+LANGUAGE_SOURCES_WITH_OTHER_WORDS = 3
 
 
 @dataclass
@@ -86,15 +88,30 @@ def prepare_turn(message: str, history: list, library, llm=None) -> Turn:
     kind = requested_kind(search_query)
     listed = catalog.list_kind(kind, search_query) if kind else []
     listed_keys = {doc_key(e["file_name"]) for e in listed}
-    catalog_hits = [e for e in catalog.search(search_query) if doc_key(e["file_name"]) not in listed_keys]
 
-    # Sources: the listed files first (they are the answer), then documents the
-    # model actually saw, then other catalogue matches. When a type was listed,
-    # only those files are shown, so documents that merely mention "OneHope"
-    # don't crowd the links.
+    # "What do we have in Luganda?" — files whose title names the language come
+    # before passages that merely mention Uganda. A question that is only about
+    # the language gets up to a full set of them; otherwise a few, leaving room
+    # for passages that answer the rest of the question.
+    languages = requested_languages(search_query)
+    in_language = []
+    if languages:
+        other_words = [w for w in _strip_generic(search_query).split()
+                       if w not in languages and w not in _KIND_WORDS]
+        limit = MAX_SOURCES if not other_words else LANGUAGE_SOURCES_WITH_OTHER_WORDS
+        in_language = [e for e in catalog.by_language(languages, search_query, top_k=limit)
+                       if doc_key(e["file_name"]) not in listed_keys]
+    language_keys = {doc_key(e["file_name"]) for e in in_language}
+    catalog_hits = in_language + [e for e in catalog.search(search_query)
+                                  if doc_key(e["file_name"]) not in listed_keys | language_keys]
+
+    # Sources: the listed files first (they are the answer), then files in the
+    # language asked about, then documents the model actually saw, then other
+    # catalogue matches. When a type was listed, only those files are shown, so
+    # documents that merely mention "OneHope" don't crowd the links.
     max_sources = min(len(listed), MAX_LISTED) if listed else MAX_SOURCES
     sources, seen = [], set()
-    for item in listed + used_chunks + catalog_hits:
+    for item in listed + in_language + used_chunks + catalog_hits:
         key = doc_key(item["file_name"])
         url = item.get("drive_url", "")
         if not url or key in seen or len(sources) >= max_sources:
