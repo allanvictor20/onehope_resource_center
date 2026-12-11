@@ -1,8 +1,8 @@
 """
-sheet_utils.py
-──────────────
-Shared helpers for reading the OneHope resource Google Sheet and for
-normalising document titles. Used by both indexer.py and main.py.
+app/drive/sheet.py
+──────────────────
+Reads the optional OneHope resource Google Sheet (published as CSV) and turns
+it into catalogue entries: {file_name, drive_url, folder, details}.
 """
 
 import csv
@@ -12,60 +12,12 @@ import logging
 
 import requests
 
+from app.core.text import fix_mojibake, is_junk_file
+
 logger = logging.getLogger(__name__)
 
 NAME_CANDIDATES = ["File Name", "Name", "Title", "Filename", "file_name", "name"]
 FOLDER_CANDIDATES = ["Folder", "Category", "Section", "Type", "folder", "category"]
-
-
-# ── TEXT CLEAN-UP ─────────────────────────────────────────────────────────────
-
-def fix_mojibake(value: str) -> str:
-    """
-    Repairs UTF-8 text that was wrongly decoded as Latin-1
-    (e.g. 'ð\\x9f\\x93\\x84 Manual.pdf' → '📄 Manual.pdf').
-    Returns the input unchanged if it isn't mojibake.
-    """
-    if not isinstance(value, str) or not value:
-        return value
-    if not re.search(r"[À-ÿ][\u0080-¿]", value):
-        return value
-    try:
-        return value.encode("latin-1").decode("utf-8")
-    except (UnicodeEncodeError, UnicodeDecodeError):
-        return value
-
-
-def doc_key(file_name: str) -> str:
-    """
-    A normalised identity for a document title, so that the PDF and PPTX
-    exports of the same lesson (or 'X (1).pdf' copies) count as one document.
-    """
-    name = fix_mojibake(file_name or "").lower()
-    name = re.sub(r"\.(pdf|pptx?|docx?|xlsx?|csv|txt)$", "", name.strip())
-    name = re.sub(r"\s*-\s*read-only\s*$", "", name)
-    name = re.sub(r"\s*\(\d+\)\s*$", "", name)
-    name = re.sub(r"\[\d+\]", "", name)
-    name = re.sub(r"[^a-z0-9]+", " ", name)
-    return name.strip()
-
-
-def display_name(file_name: str) -> str:
-    """Title as shown to users: mojibake fixed, leading emoji/markers stripped."""
-    name = fix_mojibake(file_name or "").strip()
-    return re.sub(r"^[^\w(\[]+", "", name).strip() or name
-
-
-# Operating-system clutter that gets uploaded along with real folders.
-_JUNK_NAMES = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
-
-
-def is_junk_file(name: str) -> bool:
-    """True for files nobody ever wants as a resource (.DS_Store, ._ copies,
-    Office lock files), with or without a leading 📄 marker."""
-    base = fix_mojibake(name or "").strip().rsplit("/", 1)[-1].lower()
-    base = re.sub(r"^[^\w.~]+", "", base)     # strip 📄 markers but keep a leading dot
-    return base in _JUNK_NAMES or base.startswith("._") or base.startswith("~$")
 
 
 # ── SHEET LOADING ─────────────────────────────────────────────────────────────

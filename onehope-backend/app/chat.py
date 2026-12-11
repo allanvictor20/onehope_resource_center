@@ -1,0 +1,113 @@
+"""
+app/chat.py
+───────────
+What happens between a question arriving and the model being called — shared
+by POST /chat (one JSON answer) and POST /chat/stream (answer word by word):
+
+  1. Work out what to search for. A short follow-up ("tell me more") is
+     rewritten into a full question by a small model, or — if that isn't
+     available — joined with the previous question.
+  2. Search the passages and the catalogue; for "what films do we have?"
+     list every file of that type.
+  3. Choose the source links shown under the answer.
+  4. Build the messages for the model: system prompt with the retrieved
+     material, recent conversation, and the question.
+"""
+
+import logging
+from dataclasses import dataclass, field
+from typing import Optional
+
+from app.core.kinds import MAX_LISTED, requested_kind
+from app.core.text import display_name, doc_key
+from app.llm.prompt import SYSTEM_PROMPT, STREAM_SYSTEM_PROMPT, build_context_block
+from app.search.context import build_context
+
+logger = logging.getLogger(__name__)
+
+MAX_SOURCES = 6
+MAX_HISTORY_TURNS = 10
+MAX_HISTORY_CHARS = 1500
+SHORT_FOLLOW_UP_WORDS = 4
+
+
+@dataclass
+class Turn:
+    message: str
+    search_query: str
+    sources: list
+    used_chunks: list
+    catalog_hits: list
+    listed: list
+    kind: Optional[str]
+    history: list = field(default_factory=list)
+    context_block: str = ""
+
+    def model_messages(self, streaming: bool = False) -> list:
+        template = STREAM_SYSTEM_PROMPT if streaming else SYSTEM_PROMPT
+        messages = [{"role": "system", "content": template.format(context_block=self.context_block)}]
+        for turn in self.history[-MAX_HISTORY_TURNS:]:
+            content = (turn.get("content") or "")
+            if content.strip():
+                messages.append({
+                    "role": "assistant" if turn.get("role") in ("model", "assistant") else "user",
+                    "content": content[:MAX_HISTORY_CHARS],
+                })
+        messages.append({"role": "user", "content": self.message})
+        return messages
+
+    def log_line(self) -> str:
+        return (f"Chunks: {len(self.used_chunks)} | Catalogue: {len(self.catalog_hits)} | "
+                f"Listed {self.kind or '-'}: {len(self.listed)} | Sources: {len(self.sources)}")
+
+
+def search_query_for(message: str, history: list, llm) -> str:
+    """What to search for. Long questions stand on their own; short
+    follow-ups need the conversation to make sense."""
+    if len(message.split()) > SHORT_FOLLOW_UP_WORDS or not history:
+        return message
+    rewritten = llm.rewrite(history, message) if llm is not None else None
+    if rewritten:
+        logger.info(f"Follow-up rewritten for search: {rewritten[:80]}")
+        return rewritten
+    prev_user = next((t.get("content", "") for t in reversed(history) if t.get("role") == "user"), "")
+    return f"{prev_user} {message}".strip()
+
+
+def prepare_turn(message: str, history: list, library, llm=None) -> Turn:
+    search_query = search_query_for(message, history, llm)
+
+    results = library.search(search_query)
+    doc_context, used_chunks = build_context(results)
+    catalog = library.get_catalog()
+
+    # "What films do we have?" — list that type of file directly, since the
+    # titles rarely contain the word the user asked with.
+    kind = requested_kind(search_query)
+    listed = catalog.list_kind(kind, search_query) if kind else []
+    listed_keys = {doc_key(e["file_name"]) for e in listed}
+    catalog_hits = [e for e in catalog.search(search_query) if doc_key(e["file_name"]) not in listed_keys]
+
+    # Sources: the listed files first (they are the answer), then documents the
+    # model actually saw, then other catalogue matches. When a type was listed,
+    # only those files are shown, so documents that merely mention "OneHope"
+    # don't crowd the links.
+    max_sources = min(len(listed), MAX_LISTED) if listed else MAX_SOURCES
+    sources, seen = [], set()
+    for item in listed + used_chunks + catalog_hits:
+        key = doc_key(item["file_name"])
+        url = item.get("drive_url", "")
+        if not url or key in seen or len(sources) >= max_sources:
+            continue
+        seen.add(key)
+        source = {"file_name": display_name(item["file_name"]), "drive_url": url,
+                  "folder": item.get("folder") or "General"}
+        if item.get("location"):
+            source["location"] = item["location"]
+        sources.append(source)
+
+    return Turn(
+        message=message, search_query=search_query, sources=sources, used_chunks=used_chunks,
+        catalog_hits=catalog_hits, listed=listed, kind=kind, history=list(history),
+        context_block=build_context_block(doc_context, catalog_hits, listed, kind),
+    )

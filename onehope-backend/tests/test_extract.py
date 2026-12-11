@@ -4,8 +4,8 @@ import os
 
 import pytest
 
-import drive_reader
-from search import SearchIndex
+from app.drive import reader as drive_reader
+from app.search.index import SearchIndex
 
 FIX = os.path.join(os.path.dirname(__file__), "fixtures")
 

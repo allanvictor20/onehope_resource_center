@@ -1,12 +1,26 @@
 """
-Shared test fixtures. Uses a throw-away SQLite store filled with made-up
-sample documents, so tests never need Google, Groq or real OneHope files.
+Shared test fixtures. Uses a throw-away database filled with made-up sample
+documents and a fake AI model, so tests never need Google, Groq or real
+OneHope files.
+
+Tests that use the `services` fixture run twice: on SQLite (in-memory search)
+and, when TEST_DATABASE_URL points at a Postgres database, on Postgres
+(search inside the database). The Postgres schema is wiped before each test.
 """
 
-import pytest
+import os
 
-import main
-from doc_store import DocStore, INDEXED, MEDIA
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+
+from app.config import Settings
+from app.db.store import DocStore, INDEXED, MEDIA, normalise_database_url
+from app.main import create_app
+from app.services import build_services
+from app.sync.steps import after_sync
+
+BACKENDS = ["sqlite"] + (["postgres"] if os.environ.get("TEST_DATABASE_URL") else [])
 
 PDF = "application/pdf"
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -53,21 +67,117 @@ SAMPLE_DOCS = [
 ]
 
 
+# ── settings, fake model, services ────────────────────────────────────────────
+
+def make_settings(**overrides) -> Settings:
+    """Settings for tests: nothing read from the real environment that matters."""
+    values = dict(
+        _env_file=None, auth_disabled=True, rate_limit_per_minute=0, query_rewrite_model="",
+        embeddings="off", sheet_csv_url="", drive_folder_id="", google_client_id="",
+        allowed_domain="", admin_emails_raw="", groq_api_key="test-key", database_url="",
+        sync_mode="inline", store_conversations=True, github_token="", github_repo="",
+        sync_state_file="",
+    )
+    values.update(overrides)
+    return Settings(**values)
+
+
+class FakeLLM:
+    """Stands in for Groq. Records the messages each call was given."""
+
+    def __init__(self):
+        self.calls = []
+        self.reply = ('{"needs_clarification": false, "answer": "1for50 is a mentoring approach.", '
+                      '"suggestions": ["a", "b", "c", "d"]}')
+        self.stream_pieces = ["Hello ", "there.\nFOLLOW-UPS:\n- One\n- Two\n- Three"]
+        self.stream_error = None
+        self.rewrite_result = None
+        self.rewrites = []
+
+    def client(self):
+        return object()
+
+    def complete(self, messages, max_tokens=1500):
+        self.calls.append(messages)
+        return self.reply
+
+    def stream(self, messages, max_tokens=1500):
+        self.calls.append(messages)
+        for piece in self.stream_pieces:
+            yield piece
+        if self.stream_error is not None:
+            raise self.stream_error
+
+    def rewrite(self, history, message):
+        self.rewrites.append((list(history), message))
+        return self.rewrite_result
+
+
+def reset_postgres(url: str) -> None:
+    engine = create_engine(normalise_database_url(url))
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    engine.dispose()
+
+
 @pytest.fixture
-def sample_store(tmp_path):
-    store = DocStore(f"sqlite:///{tmp_path / 'test.db'}")
+def make_store(tmp_path):
+    """make_store("sqlite" | "postgres") → an empty, migrated DocStore.
+    Every store's connections are closed when the test ends."""
+    created = []
+
+    def make(backend: str = "sqlite", name: str = "test.db") -> DocStore:
+        if backend == "sqlite":
+            store = DocStore(f"sqlite:///{tmp_path / name}")
+        else:
+            reset_postgres(os.environ["TEST_DATABASE_URL"])
+            store = DocStore(os.environ["TEST_DATABASE_URL"])
+        created.append(store)
+        return store
+
+    yield make
+    for store in created:
+        store.engine.dispose()
+
+
+def make_services(store: DocStore, llm=None, **settings_overrides):
+    services = build_services(make_settings(**settings_overrides), store=store, llm=llm or FakeLLM())
+    after_sync(store, changed=True)       # passages, vocabulary, library version
+    services.library.refresh()
+    return services
+
+
+def client_for(services) -> TestClient:
+    # No 'with' block, so the lifespan (scheduler, sheet download) doesn't run.
+    return TestClient(create_app(services=services))
+
+
+@pytest.fixture(params=BACKENDS)
+def backend(request):
+    return request.param
+
+
+@pytest.fixture
+def services(backend, make_store):
+    store = make_store(backend)
     for doc in SAMPLE_DOCS:
         store.upsert(dict(doc))
-    return store
+    svc = make_services(store)
+    assert svc.library.ready
+    return svc
 
 
-@pytest.fixture(autouse=True)
-def library(sample_store, monkeypatch):
-    """Points the app at the sample store and builds search from it."""
-    monkeypatch.setattr(main, "_store", sample_store)
-    monkeypatch.setattr(main, "SHEET_CSV_URL", "")
-    monkeypatch.setattr(main, "_last_sync", None)
-    main._sheet_cache.update(entries=[], last_fetched=0.0, loaded=False)
-    main.rebuild_index()
-    assert main._index.ready
-    return sample_store
+@pytest.fixture
+def client(services):
+    return client_for(services)
+
+
+@pytest.fixture
+def fake_groq(services):
+    return services.llm
+
+
+def corrector_of(services):
+    lib = services.library
+    return lib.index.corrector if lib.mode == "memory" else lib.pg.corrector

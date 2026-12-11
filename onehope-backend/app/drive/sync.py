@@ -1,6 +1,6 @@
 """
-drive_sync.py
-─────────────
+app/drive/sync.py
+─────────────────
 Keeps the document store in step with the OneHope Google Drive folder.
 
 Each sync:
@@ -14,10 +14,14 @@ Each sync:
 So adding a document to Drive is all anyone has to do: the next scheduled sync
 (every few minutes) makes it searchable.
 
-Run once by hand with:   python indexer.py          (or --full to re-read everything)
+Who runs it depends on SYNC_MODE: the web server itself on a timer
+("inline", the default), or the separate worker in app/sync/worker.py
+("external", run by the scheduled GitHub Actions workflow).
+
+Run once by hand with:   python -m app.sync          (or --full to re-read everything)
 """
 
-import os
+import hashlib
 import json
 import time
 import logging
@@ -25,12 +29,13 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone, timedelta
 from typing import Callable, Optional
 
-from doc_store import DocStore, INDEXED, MEDIA, UNSUPPORTED, TOO_LARGE, EMPTY, ERROR
-from memutil import release_memory
-from sheet_utils import is_junk_file
-from drive_reader import (
-    _retry_call, extract_file_id, extract_text, get_drive_service, is_extractable, is_media,
+from app.config import Settings, get_settings
+from app.core.text import is_junk_file
+from app.db.store import DocStore, INDEXED, MEDIA, UNSUPPORTED, TOO_LARGE, EMPTY, ERROR
+from app.drive.reader import (
+    _retry_call, extract_file_id, extract_sections, get_drive_service, is_extractable, is_media,
 )
+from app.memutil import release_memory
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +43,7 @@ FOLDER_MIME = "application/vnd.google-apps.folder"
 SHORTCUT_MIME = "application/vnd.google-apps.shortcut"
 FILE_FIELDS = "id, name, mimeType, modifiedTime, size, webViewLink, shortcutDetails"
 
-MAX_FILE_MB = float(os.environ.get("MAX_FILE_MB", "60"))
+MAX_FILE_MB = get_settings().max_file_mb
 MIN_TEXT_CHARS = 50
 ERROR_RETRY_HOURS = 6       # failed files are retried at most this often
 REBUILD_EVERY = 25          # refresh search after this many processed files
@@ -147,7 +152,7 @@ def list_folder_files(service, root_folder_id: str) -> list:
 
 def list_sheet_files(service, sheet_url: str) -> list:
     """Legacy source: the files linked from the resource Google Sheet."""
-    from sheet_utils import fetch_sheet, sheet_to_catalog
+    from app.drive.sheet import fetch_sheet, sheet_to_catalog
 
     found = {}
     for entry in sheet_to_catalog(fetch_sheet(sheet_url, timeout=30)):
@@ -173,7 +178,7 @@ def list_sheet_files(service, sheet_url: str) -> list:
 def _process_file(record: dict, service) -> dict:
     """Decides what to store for one new/changed file, downloading if needed."""
     mime = record["mime_type"]
-    doc = {**record, "text": None, "error": None}
+    doc = {**record, "text": None, "sections": None, "error": None}
 
     if is_media(mime):
         doc["status"] = MEDIA
@@ -183,11 +188,12 @@ def _process_file(record: dict, service) -> dict:
         doc["status"] = TOO_LARGE
     else:
         try:
-            text = extract_text(record["file_id"], mime, record["name"], service)
+            sections = extract_sections(record["file_id"], mime, record["name"], service)
+            text = "\n".join(t for _, t in sections)
             if len(text.strip()) < MIN_TEXT_CHARS:
                 doc["status"] = EMPTY
             else:
-                doc["status"], doc["text"] = INDEXED, text
+                doc["status"], doc["text"], doc["sections"] = INDEXED, text, sections
         except Exception as e:
             logger.error(f"  → Extraction failed for {record['name']}: {e}")
             doc["status"], doc["error"] = ERROR, str(e)[:500]
@@ -313,28 +319,39 @@ def run_sync(store: DocStore, service, list_files: Callable[[], list], source: s
 
 # ── CONFIGURED ENTRY POINT ────────────────────────────────────────────────────
 
-def configured_source() -> Optional[str]:
-    if os.environ.get("DRIVE_FOLDER_ID", "").strip():
-        return "folder"
-    if os.environ.get("SHEET_CSV_URL", "").strip():
-        return "sheet"
-    return None
+def configured_source(settings: Optional[Settings] = None) -> Optional[str]:
+    return (settings or get_settings()).sync_source
+
+
+def list_configured(service, settings: Settings) -> list:
+    """Lists the configured source (folder or sheet). Touches only Drive."""
+    if settings.sync_source == "folder":
+        return list_folder_files(service, settings.drive_folder_id)
+    return list_sheet_files(service, settings.sheet_csv_url)
+
+
+def listing_fingerprint(remote: list, extra: str = "") -> str:
+    """A short hash of the Drive listing: it changes whenever a file is added,
+    removed, edited, renamed or moved."""
+    rows = sorted((r["file_id"], r["modified_time"], r["name"], r["folder"], r["drive_url"],
+                   r["mime_type"], str(r.get("size_bytes"))) for r in remote)
+    digest = hashlib.sha256(json.dumps([rows, extra], ensure_ascii=False).encode("utf-8"))
+    return digest.hexdigest()[:32]
 
 
 def sync_from_env(store: DocStore, full: bool = False,
-                  on_batch: Optional[Callable[[], None]] = None) -> SyncResult:
-    """Runs one sync using the environment's settings. Raises on failure."""
-    source = configured_source()
+                  on_batch: Optional[Callable[[], None]] = None,
+                  settings: Optional[Settings] = None,
+                  service=None, remote: Optional[list] = None) -> SyncResult:
+    """Runs one sync using the configured settings. Raises on failure.
+    A caller that has already listed Drive can pass `service` and `remote`."""
+    settings = settings or get_settings()
+    source = settings.sync_source
     if source is None:
         raise EnvironmentError("Set DRIVE_FOLDER_ID (recommended) or SHEET_CSV_URL to sync documents.")
-    service = get_drive_service()
-
-    if source == "folder":
-        folder_id = os.environ["DRIVE_FOLDER_ID"].strip()
-        lister = lambda: list_folder_files(service, folder_id)  # noqa: E731
-    else:
-        sheet_url = os.environ["SHEET_CSV_URL"].strip()
-        lister = lambda: list_sheet_files(service, sheet_url)  # noqa: E731
+    if service is None:
+        service = get_drive_service(settings.google_service_account_json)
+    lister = (lambda: remote) if remote is not None else (lambda: list_configured(service, settings))
 
     try:
         result = run_sync(store, service, lister, source=source, full=full, on_batch=on_batch)
