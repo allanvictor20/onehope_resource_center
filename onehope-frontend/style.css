@@ -1,13 +1,18 @@
 /* ── CSS VARIABLES ── */
 :root {
-  --orange: #F47920;
-  --orange-light: #f9a55a;
-  --orange-pale: #fff4eb;
-  --navy: #003B71;
-  --navy-light: #0a5296;
-  --navy-pale: #e8eef6;
+  /* Colours measured from the OneHope logo and the Affect Destiny slides */
+  --orange: #F7942F;
+  --orange-light: #F9AD5F;
+  --orange-pale: #FEF3E7;
+  --navy: #18577A;          /* deep teal-blue: logo ring, slide covers and headings */
+  --navy-dark: #0F4766;
+  --navy-light: #23709A;
+  --navy-pale: #E6F0F4;
+  --teal: #6CC8CC;          /* light teal: cover text, decorative shapes */
+  --teal-pale: #E8F6F7;
+  --display: 'Playfair Display', Georgia, serif;   /* heavy italic slide headings */
   --white: #ffffff;
-  --bg: #f5f7fa;
+  --bg: #F4F7F8;
   --surface: #ffffff;
   --border: #e2e8f0;
   --text: #1a202c;
@@ -49,18 +54,16 @@ body {
   gap: 10px;
 }
 .logo-circle {
-  width: 40px; height: 40px;
-  background: white;
-  border-radius: 50%;
+  width: 38px; height: 38px;
   display: flex; align-items: center; justify-content: center;
   flex-shrink: 0;
-  overflow: hidden;
 }
 .logo-circle img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .logo-text { display: flex; flex-direction: column; }
-.logo-text .brand { font-size: 15px; font-weight: 700; color: white; letter-spacing: -0.3px; }
-.logo-text .brand span { color: var(--orange); }
-.logo-text .tagline { font-size: 10px; color: rgba(255,255,255,0.5); font-weight: 300; letter-spacing: 0.3px; }
+/* "One" in white (teal-blue on light backgrounds), "Hope" in orange — as in the OneHope wordmark */
+.logo-text .brand { font-size: 15px; font-weight: 700; color: var(--orange); letter-spacing: -0.3px; }
+.logo-text .brand span { color: white; }
+.logo-text .tagline { font-size: 10px; color: rgba(255,255,255,0.6); font-weight: 300; letter-spacing: 0.3px; }
 
 .sidebar-new-chat {
   margin: 14px 14px 0;
@@ -86,7 +89,7 @@ body {
   padding: 16px 18px 6px;
   font-size: 10px;
   font-weight: 600;
-  color: rgba(255,255,255,0.35);
+  color: var(--teal);
   text-transform: uppercase;
   letter-spacing: 0.8px;
 }
@@ -111,7 +114,7 @@ body {
   position: relative;
 }
 .chat-item:hover { background: rgba(255,255,255,0.08); color: white; }
-.chat-item.active { background: rgba(244,121,32,0.2); color: white; }
+.chat-item.active { background: rgba(108,200,204,0.2); color: white; box-shadow: inset 3px 0 0 var(--teal); }
 .chat-item-text {
   flex: 1;
   white-space: nowrap;
@@ -137,7 +140,7 @@ body {
 .no-history {
   padding: 12px 10px;
   font-size: 12px;
-  color: rgba(255,255,255,0.25);
+  color: rgba(255,255,255,0.4);
   font-style: italic;
   text-align: center;
 }
@@ -158,7 +161,7 @@ body {
 }
 .model-badge .dot {
   width: 6px; height: 6px;
-  background: #4ade80;
+  background: var(--teal);
   border-radius: 50%;
   animation: pulse 2s infinite;
   flex-shrink: 0;
@@ -201,7 +204,7 @@ body {
 .icon-btn:hover { background: var(--bg); border-color: var(--navy-pale); }
 .icon-btn svg { width: 15px; height: 15px; fill: var(--text-muted); }
 .status-pill {
-  background: var(--navy-pale);
+  background: var(--teal-pale);
   border-radius: 20px;
   padding: 5px 10px;
   font-size: 11px;
@@ -211,7 +214,7 @@ body {
   align-items: center;
   gap: 5px;
 }
-.status-pill .dot { width: 6px; height: 6px; background: #4ade80; border-radius: 50%; animation: pulse 2s infinite; }
+.status-pill .dot { width: 6px; height: 6px; background: var(--teal); border-radius: 50%; animation: pulse 2s infinite; }
 
 /* ── MESSAGES ── */
 .messages-wrap {
@@ -242,18 +245,13 @@ body {
   margin: 0 auto;
 }
 .welcome-icon {
-  width: 72px; height: 72px;
-  background: white;
-  border: 1px solid rgba(0,59,113,0.12);
-  overflow: hidden;
-  border-radius: 24px;
+  width: 76px; height: 76px;
   display: flex; align-items: center; justify-content: center;
-  margin-bottom: 20px;
-  box-shadow: 0 8px 24px rgba(0,59,113,0.25);
+  margin-bottom: 18px;
 }
 .welcome-icon img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.welcome-screen h2 { font-family: 'Lora', serif; font-size: 26px; font-weight: 600; color: var(--navy); margin-bottom: 10px; line-height: 1.3; }
-.welcome-screen h2 em { color: var(--orange); font-style: normal; }
+.welcome-screen h2 { font-family: var(--display); font-style: italic; font-size: 30px; font-weight: 800; color: var(--navy); margin-bottom: 10px; line-height: 1.25; }
+.welcome-screen h2 em { color: var(--orange); font-style: italic; }
 .welcome-screen p { font-size: 14px; color: var(--text-muted); line-height: 1.7; margin-bottom: 28px; font-weight: 300; }
 .suggestion-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; max-width: 580px; }
 .suggestion-card {
@@ -272,7 +270,7 @@ body {
   flex-direction: column;
   gap: 4px;
 }
-.suggestion-card:hover { border-color: var(--orange); box-shadow: 0 4px 16px rgba(244,121,32,0.12); transform: translateY(-2px); }
+.suggestion-card:hover { border-color: var(--orange); box-shadow: 0 4px 16px rgba(247,148,47,0.14); transform: translateY(-2px); }
 .suggestion-card .s-icon { font-size: 17px; }
 .suggestion-card .s-text { font-weight: 400; }
 
@@ -301,7 +299,7 @@ body {
   line-height: 1.6;
   max-width: 72%;
   word-break: break-word;
-  box-shadow: 0 2px 8px rgba(0,59,113,0.2);
+  box-shadow: 0 2px 8px rgba(24,87,122,0.2);
 }
 
 /* AI MESSAGE — left-aligned with avatar */
@@ -312,15 +310,10 @@ body {
   margin-bottom: 4px;
 }
 .ai-avatar {
-  width: 32px; height: 32px;
-  border-radius: 50%;
-  background: white;
-  border: 1px solid rgba(0,59,113,0.12);
-  overflow: hidden;
+  width: 30px; height: 30px;
   display: flex; align-items: center; justify-content: center;
   flex-shrink: 0;
   margin-top: 2px;
-  box-shadow: 0 2px 8px rgba(0,59,113,0.2);
 }
 .ai-avatar img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .msg-ai-content { flex: 1; min-width: 0; }
@@ -363,15 +356,15 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.source-pill:hover { background: #ffe0c2; transform: translateY(-1px); }
+.source-pill:hover { background: #FDE3C6; transform: translateY(-1px); }
 .source-pill svg { width: 11px; height: 11px; fill: var(--orange); flex-shrink: 0; }
 
 /* AI suggestion / clarification pills */
 .ai-suggestions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .ai-suggestion-pill {
-  background: #f0f4ff;
-  border: 1px solid #c7d4f0;
-  color: #1a2f5e;
+  background: var(--teal-pale);
+  border: 1px solid #BDE5E7;
+  color: var(--navy-dark);
   border-radius: 20px;
   padding: 6px 14px;
   font-size: 13px;
@@ -380,11 +373,11 @@ body {
   text-align: left;
   font-family: inherit;
 }
-.ai-suggestion-pill:hover { background: #dce6ff; border-color: #a0b4e8; }
+.ai-suggestion-pill:hover { background: #D3EFF0; border-color: var(--teal); }
 .ai-clarification-pill {
-  background: #fff4ed;
-  border: 1px solid #f5c9a0;
-  color: #7a3a00;
+  background: var(--orange-pale);
+  border: 1px solid #F8C995;
+  color: #8A4A0B;
   border-radius: 20px;
   padding: 6px 14px;
   font-size: 13px;
@@ -393,7 +386,7 @@ body {
   text-align: left;
   font-family: inherit;
 }
-.ai-clarification-pill:hover { background: #ffe8d4; }
+.ai-clarification-pill:hover { background: #FDE3C6; }
 
 /* Typing indicator */
 .typing-indicator {
@@ -455,7 +448,7 @@ body {
   padding: 12px 14px;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
-.input-box:focus-within { border-color: var(--navy); box-shadow: 0 0 0 3px rgba(0,59,113,0.08); background: var(--surface); }
+.input-box:focus-within { border-color: var(--navy); box-shadow: 0 0 0 3px rgba(24,87,122,0.1); background: var(--surface); }
 textarea {
   flex: 1;
   border: none;
@@ -506,7 +499,7 @@ textarea::placeholder { color: var(--text-light); }
   .main { margin-left: 0; }
   .menu-btn { display: flex; }
   .suggestion-grid { grid-template-columns: 1fr; }
-  .welcome-screen h2 { font-size: 21px; }
+  .welcome-screen h2 { font-size: 24px; }
   .messages-inner { padding: 16px 14px 10px; }
   .input-section { padding: 12px 14px 16px; }
   .status-pill span:not(.dot) { display: none; }
@@ -529,6 +522,8 @@ textarea::placeholder { color: var(--text-light); }
 }
 
 .auth-card {
+  position: relative;
+  overflow: hidden;
   background: var(--surface, #fff);
   border-radius: 20px;
   padding: 2.5rem 2rem;
@@ -549,11 +544,13 @@ textarea::placeholder { color: var(--text-light); }
 }
 
 .auth-title {
-  font-size: 1.3rem;
-  font-weight: 600;
+  font-family: var(--display);
+  font-style: italic;
+  font-size: 1.6rem;
+  font-weight: 800;
   margin: 0;
   text-align: center;
-  color: #1a1a2e;
+  color: var(--navy);
 }
 
 .auth-subtitle {
@@ -664,7 +661,10 @@ textarea::placeholder { color: var(--text-light); }
 }
 
 .auth-logo .brand {
-  color: #1a1a2e;
+  color: var(--orange);
+}
+.auth-logo .brand span {
+  color: var(--navy);
 }
 
 .auth-logo .tagline {
@@ -706,3 +706,31 @@ textarea::placeholder { color: var(--text-light); }
   animation: blink 1s steps(2, start) infinite;
 }
 @keyframes blink { to { visibility: hidden; } }
+
+
+/* ── Slide-style corner shapes (light teal over orange) ────────────────────── */
+/* As on the slides: in the bottom-right corner of the page (while the welcome
+   screen shows), and peeking out from the sign-in card's edge. */
+.messages-wrap { position: relative; }
+.messages-wrap:has(.welcome-screen:not([style*="none"]))::before,
+.messages-wrap:has(.welcome-screen:not([style*="none"]))::after,
+.auth-card::before, .auth-card::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+.messages-wrap:has(.welcome-screen:not([style*="none"]))::before, .auth-card::before {
+  background: var(--teal);
+  border-radius: 50% 50% 50% 0 / 55% 55% 45% 0;
+}
+.messages-wrap:has(.welcome-screen:not([style*="none"]))::after, .auth-card::after {
+  background: var(--orange);
+  border-radius: 0 50% 50% 50%;
+}
+.messages-wrap:has(.welcome-screen:not([style*="none"]))::before { width: 52px; height: 46px; right: -12px; bottom: 76px; }
+.messages-wrap:has(.welcome-screen:not([style*="none"]))::after  { width: 62px; height: 62px; right: -16px; bottom: 10px; }
+.auth-card::before { width: 50px; height: 44px; right: -18px; bottom: 62px; }
+.auth-card::after  { width: 60px; height: 60px; right: -22px; bottom: 0; }
+@media (max-width: 768px) {
+  .messages-wrap::before, .messages-wrap::after { display: none; }
+}
