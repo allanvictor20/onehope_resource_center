@@ -129,6 +129,13 @@ def test_unmatched_narrowing_falls_back_to_normal_search(services):
     ("slides for Spark training", "slides"),
     ("What is 1for50?", None),
     ("the Distribution Training Manual", None),
+    # A document named alongside a film is what's wanted, not a list of videos.
+    ("Where is the curriculum that goes with The God Man film?", None),
+    ("Is there a guide for showing the Lumo films?", None),
+    # "How do I…" asks how to do something — unless it also asks for a list.
+    ("How do I train leaders to show the Lumo films?", None),
+    ("How many films do we have?", "video"),
+    ("Do you have the God Man film in Luganda?", "video"),
 ])
 def test_requested_kind(query, kind):
     assert search.requested_kind(query) == kind
@@ -205,3 +212,52 @@ def test_folder_tree_sheet_answers_film_questions_on_its_own():
     catalog = Catalog(sheet_to_catalog(TREE_SHEET))
     names = [e["file_name"] for e in catalog.list_kind("video", "What movies does OneHope have available?")]
     assert names == ["Lumo Trailer.mp4", "Luganda The GodMan African Version.mp4"]
+
+
+# ── SEARCH FIXES FROM THE FIRST EVALUATION ────────────────────────────────────
+
+def test_curriculum_question_returns_the_curriculum_not_the_films(client, fake_groq):
+    body = client.post("/chat", json={"message": "Where is the curriculum that goes with The God Man film?"}).json()
+    assert body["sources"][0]["file_name"] == "English The GodMan Curriculum.pdf"
+    assert "=== COMPLETE LIST" not in fake_groq.calls[0][0]["content"]
+
+
+def test_films_in_a_movie_folder_are_listed_before_other_videos():
+    catalog = Catalog([
+        {"file_name": "Zoom Recording_Lead Pillar Roundtable Training.mp4", "drive_url": "u1",
+         "folder": "Internal Files / Meetings", "details": ""},
+        {"file_name": "Lumo Trailer.mp4", "drive_url": "u2", "folder": f"{MOVIE} / Lumo / Trailers", "details": ""},
+        {"file_name": "Acholi Intro.mp4", "drive_url": "u3", "folder": "Archive", "details": ""},
+    ])
+    names = [e["file_name"] for e in catalog.list_kind("video", "What movies does OneHope have available?")]
+    assert names[0] == "Lumo Trailer.mp4"
+    assert set(names[1:]) == {"Zoom Recording_Lead Pillar Roundtable Training.mp4", "Acholi Intro.mp4"}
+
+
+def test_language_questions_put_files_in_that_language_first(client, fake_groq):
+    # Every document in this library says "OneHope Uganda", so passages alone
+    # would crowd out the Luganda film.
+    body = client.post("/chat", json={"message": "What resources do we have in Luganda?"}).json()
+    assert body["sources"][0]["file_name"] == "Luganda The GodMan African Version.mp4"
+    assert "Luganda The GodMan African Version.mp4" in fake_groq.calls[0][0]["content"]
+
+    body = client.post("/chat", json={"message": "Is there a version of The God Man in Luo?"}).json()
+    assert body["sources"][0]["file_name"] == "Luo The GodMan African Version.mp4"
+
+
+def test_language_matches_follow_the_rest_of_the_question(services):
+    catalog = services.library.get_catalog()
+    hits = catalog.by_language(["english"], "Where is the English curriculum?", top_k=3)
+    assert hits[0]["file_name"] == "English The GodMan Curriculum.pdf"
+    assert {h["file_name"] for h in catalog.by_language(["luganda"], "")} == {"Luganda The GodMan African Version.mp4"}
+    assert catalog.by_language([], "anything") == []
+
+
+@pytest.mark.parametrize("query, languages", [
+    ("What resources do we have in Luganda?", ["luganda"]),
+    ("films in LUO or acholi", ["luo", "acholi"]),
+    ("resources for Uganda", []),
+    ("the lumo films", []),
+])
+def test_requested_languages(query, languages):
+    assert search.requested_languages(query) == languages
