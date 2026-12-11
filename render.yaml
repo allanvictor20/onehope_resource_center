@@ -28,7 +28,7 @@ services:
         sync: false        # optional: "external" once the GitHub sync workflow is set up (default inline)
       - key: EMBEDDINGS
         sync: false        # optional: "local" turns on search by meaning (needs DATABASE_URL)
-      - key: GITHUB_TOKEN
+      - key: SYNC_GITHUB_TOKEN
         sync: false        # optional: lets the sync button start the GitHub workflow
-      - key: GITHUB_REPO
+      - key: SYNC_GITHUB_REPO
         sync: false

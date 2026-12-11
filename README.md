@@ -134,8 +134,8 @@ check it succeeds. Then set `SYNC_MODE=external` on Render too. The workflow run
 15 minutes; runs where nothing changed finish in seconds without touching the database.
 
 *Optional:* to keep the **Sync from Drive** button working, create a GitHub fine-grained
-token for this repository with **Actions: Read and write**, and set `GITHUB_TOKEN` and
-`GITHUB_REPO` (`allanvictor20/onehope_resource_center`) on Render.
+token for this repository with **Actions: Read and write**, and set `SYNC_GITHUB_TOKEN` and
+`SYNC_GITHUB_REPO` (`allanvictor20/onehope_resource_center`) on Render.
 
 **C. Search by meaning** — needs A. Set the GitHub **variable** `EMBEDDINGS` = `local`
 and run the workflow once (the first run downloads the ~70 MB model and creates an
@@ -172,7 +172,7 @@ sign in. Let staff know that questions are stored so answers can be improved; se
 | `SYNC_MODE` | optional | `inline` (default) or `external` — see above |
 | `EMBEDDINGS` | optional | `off` (default) or `local` — search by meaning (needs Postgres) |
 | `STORE_CONVERSATIONS` | optional | `true` (default) saves chats and feedback on the server |
-| `GITHUB_TOKEN`, `GITHUB_REPO` | optional | Let the sync button start the GitHub workflow when `SYNC_MODE=external` |
+| `SYNC_GITHUB_TOKEN`, `SYNC_GITHUB_REPO` | optional | Let the sync button start the GitHub workflow when `SYNC_MODE=external` |
 | `SHEET_CSV_URL` | optional | Resource sheet CSV, for extra search details (or as the file list if `DRIVE_FOLDER_ID` is unset) |
 | `SYNC_INTERVAL_MINUTES` | optional | How often the server checks Drive in inline mode (default 10) |
 | `MAX_FILE_MB` | optional | Skip files larger than this (default 60) |

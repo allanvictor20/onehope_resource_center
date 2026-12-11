@@ -3,8 +3,8 @@ app/sync/dispatch.py
 ────────────────────
 When SYNC_MODE=external, the admin "Sync from Drive" button can't run the
 sync itself; it asks GitHub to run the sync workflow now instead. Needs
-GITHUB_TOKEN (a fine-grained token for this repository with the
-"Actions: Read and write" permission) and GITHUB_REPO.
+SYNC_GITHUB_TOKEN (a fine-grained token for this repository with the
+"Actions: Read and write" permission) and SYNC_GITHUB_REPO.
 """
 
 import logging
@@ -20,13 +20,13 @@ def start_workflow(settings: Settings, full: bool = False) -> tuple:
     """(ok, message)."""
     if not settings.github_dispatch_configured:
         return False, ("Syncing is done by the scheduled GitHub workflow. To start it from here, "
-                       "set GITHUB_TOKEN and GITHUB_REPO on the server.")
-    url = (f"https://api.github.com/repos/{settings.github_repo}/actions/workflows/"
-           f"{settings.github_workflow}/dispatches")
+                       "set SYNC_GITHUB_TOKEN and SYNC_GITHUB_REPO on the server.")
+    url = (f"https://api.github.com/repos/{settings.sync_github_repo}/actions/workflows/"
+           f"{settings.sync_github_workflow}/dispatches")
     try:
-        res = requests.post(url, timeout=15, json={"ref": settings.github_ref,
+        res = requests.post(url, timeout=15, json={"ref": settings.sync_github_ref,
                                                    "inputs": {"full": "true" if full else "false"}},
-                            headers={"Authorization": f"Bearer {settings.github_token}",
+                            headers={"Authorization": f"Bearer {settings.sync_github_token}",
                                      "Accept": "application/vnd.github+json",
                                      "X-GitHub-Api-Version": "2022-11-28"})
     except requests.RequestException as e:

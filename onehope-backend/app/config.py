@@ -80,10 +80,12 @@ class Settings(BaseSettings):
     max_chars_per_sheet: int = 50_000
 
     # ── Manual sync button when SYNC_MODE=external ───────────────────────────
-    github_token: str = ""              # fine-grained token with "Actions: write"
-    github_repo: str = ""               # e.g. allanvictor20/onehope_resource_center
-    github_workflow: str = "sync.yml"
-    github_ref: str = "main"
+    # Named SYNC_GITHUB_* because GitHub Actions sets its own GITHUB_WORKFLOW,
+    # GITHUB_REF, … variables, which must never be mistaken for these.
+    sync_github_token: str = ""         # fine-grained token with "Actions: Read and write"
+    sync_github_repo: str = ""          # e.g. allanvictor20/onehope_resource_center
+    sync_github_workflow: str = "sync.yml"
+    sync_github_ref: str = "main"
 
     # ── Search by meaning ────────────────────────────────────────────────────
     # off   → keyword search only
@@ -131,7 +133,7 @@ class Settings(BaseSettings):
 
     @property
     def github_dispatch_configured(self) -> bool:
-        return bool(self.github_token and self.github_repo and self.github_workflow)
+        return bool(self.sync_github_token and self.sync_github_repo and self.sync_github_workflow)
 
 
 @lru_cache

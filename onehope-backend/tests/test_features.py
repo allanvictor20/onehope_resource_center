@@ -293,7 +293,7 @@ def test_external_mode_sync_button_starts_the_github_workflow(make_store, monkey
     services = make_services(make_store("sqlite", "gh.db"), sync_mode="external", drive_folder_id="root")
     c = client_for(services)
     res = c.post("/reindex")
-    assert res.status_code == 503 and "GITHUB_TOKEN" in res.json()["detail"]
+    assert res.status_code == 503 and "SYNC_GITHUB_TOKEN" in res.json()["detail"]
 
     sent = []
 
@@ -301,8 +301,8 @@ def test_external_mode_sync_button_starts_the_github_workflow(make_store, monkey
         status_code, text = 204, ""
 
     monkeypatch.setattr(dispatch.requests, "post", lambda url, **kw: sent.append((url, kw)) or Resp())
-    monkeypatch.setattr(services.settings, "github_token", "tok")
-    monkeypatch.setattr(services.settings, "github_repo", "allanvictor20/onehope_resource_center")
+    monkeypatch.setattr(services.settings, "sync_github_token", "tok")
+    monkeypatch.setattr(services.settings, "sync_github_repo", "allanvictor20/onehope_resource_center")
     assert c.post("/reindex?full=true").json()["status"] == "sync_started"
     url, kw = sent[0]
     assert url.endswith("/repos/allanvictor20/onehope_resource_center/actions/workflows/sync.yml/dispatches")
@@ -367,6 +367,17 @@ def test_worker_needs_a_source():
 
 
 # ── SETTINGS ──────────────────────────────────────────────────────────────────
+
+def test_githubs_own_variables_are_not_mistaken_for_settings(monkeypatch):
+    """GitHub Actions sets GITHUB_WORKFLOW, GITHUB_REF and friends itself."""
+    for name, value in {"GITHUB_WORKFLOW": "Tests", "GITHUB_REF": "refs/pull/4/merge",
+                        "GITHUB_REPOSITORY": "x/y", "GITHUB_TOKEN": "ghs_x"}.items():
+        monkeypatch.setenv(name, value)
+    s = Settings(_env_file=None)
+    assert (s.sync_github_workflow, s.sync_github_ref, s.sync_github_repo, s.sync_github_token) == \
+        ("sync.yml", "main", "", "")
+    assert not s.github_dispatch_configured
+
 
 def test_settings_read_the_original_variable_names(monkeypatch):
     monkeypatch.setenv("GROQ_MODELS", "a, b")

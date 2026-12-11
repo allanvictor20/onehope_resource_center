@@ -75,7 +75,8 @@ def make_settings(**overrides) -> Settings:
         _env_file=None, auth_disabled=True, rate_limit_per_minute=0, query_rewrite_model="",
         embeddings="off", sheet_csv_url="", drive_folder_id="", google_client_id="",
         allowed_domain="", admin_emails_raw="", groq_api_key="test-key", database_url="",
-        sync_mode="inline", store_conversations=True, github_token="", github_repo="",
+        sync_mode="inline", store_conversations=True, sync_github_token="", sync_github_repo="",
+        sync_github_workflow="sync.yml", sync_github_ref="main",
         sync_state_file="",
     )
     values.update(overrides)
