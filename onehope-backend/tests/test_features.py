@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import event
 
 from app.config import Settings
-from app.db.store import ERROR, INDEXED
+from app.db.store import INDEXED
 from app.drive import sync as drive_sync
 from app.llm.streaming import AnswerStreamParser
 from app.search.ranking import reciprocal_rank_fusion

@@ -3,13 +3,12 @@ Tests for the Drive → store sync, using an in-memory fake of the Drive API.
 Set TEST_DATABASE_URL=postgresql://... to also run the store tests on Postgres.
 """
 
-import os
 import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.db.store import DocStore, INDEXED, MEDIA, UNSUPPORTED, TOO_LARGE, EMPTY, ERROR
+from app.db.store import INDEXED, MEDIA, UNSUPPORTED, TOO_LARGE, EMPTY, ERROR
 from app.drive import sync as drive_sync
 from tests.conftest import BACKENDS, make_services, make_settings
 

@@ -671,3 +671,38 @@ textarea::placeholder { color: var(--text-light); }
   color: #666666;
 }
 
+
+/* ── Answer feedback, page locations, streaming ───────────────────────────── */
+.source-pill .source-name { overflow: hidden; text-overflow: ellipsis; }
+.source-pill .source-loc { color: var(--orange); font-weight: 600; flex-shrink: 0; }
+.source-pill { max-width: 280px; }
+
+.feedback { display: flex; gap: 6px; margin-top: 6px; }
+.fb-btn {
+  width: 28px; height: 28px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.fb-btn svg { width: 15px; height: 15px; fill: #9aa5b4; }
+.fb-btn:hover { background: var(--navy-pale); }
+.fb-btn:hover svg { fill: var(--navy); }
+.fb-btn.active { background: var(--orange-pale); border-color: var(--orange-light); }
+.fb-btn.active svg { fill: var(--orange); }
+
+.msg-ai-bubble.streaming > p:last-child::after,
+.msg-ai-bubble.streaming > ul:last-child > li:last-child::after,
+.msg-ai-bubble.streaming > ol:last-child > li:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 7px; height: 14px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  background: var(--orange);
+  border-radius: 2px;
+  animation: blink 1s steps(2, start) infinite;
+}
+@keyframes blink { to { visibility: hidden; } }

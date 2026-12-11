@@ -60,12 +60,13 @@ class ChatStore:
 
     # ── conversations ─────────────────────────────────────────────────────────
 
-    def create(self, user: str, first_message: str) -> str:
+    def create(self, user: str, first_message: str, title: Optional[str] = None) -> str:
         conv_id = str(uuid.uuid4())
         now = _now()
         with self.engine.begin() as conn:
             conn.execute(insert(conversations).values(
-                id=conv_id, user_email=user, title=_title_from(first_message)[:MAX_TITLE_CHARS],
+                id=conv_id, user_email=user,
+                title=(title or _title_from(first_message))[:MAX_TITLE_CHARS],
                 created_at=now, updated_at=now))
         return conv_id
 
@@ -146,16 +147,33 @@ class ChatStore:
         """Copies conversations saved in the browser (before history moved to
         the server) into the database. Returns how many were imported."""
         imported = 0
+        already = self._existing_keys(user)
         for chat in chats[:MAX_IMPORT_CONVERSATIONS]:
             msgs = [m for m in chat.get("messages", [])[:MAX_IMPORT_MESSAGES]
                     if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
             if not msgs:
                 continue
-            conv_id = self.create(user, chat.get("title") or msgs[0]["content"])
+            title = (chat.get("title") or _title_from(msgs[0]["content"]))[:MAX_TITLE_CHARS]
+            key = (title, msgs[0]["content"][:MAX_STORED_MESSAGE_CHARS])
+            if key in already:          # imported before (e.g. from another tab)
+                continue
+            already.add(key)
+            conv_id = self.create(user, msgs[0]["content"], title=title)
             for m in msgs:
                 self.add_message(conv_id, m["role"], m["content"], sources=m.get("sources") or None)
             imported += 1
         return imported
+
+    def _existing_keys(self, user: str) -> set:
+        """(title, first message) of the user's conversations, to skip repeats."""
+        first_id = (select(func.min(messages.c.id)).where(messages.c.conversation_id == conversations.c.id)
+                    .correlate(conversations).scalar_subquery())
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                select(conversations.c.title, messages.c.content)
+                .join(messages, messages.c.id == first_id)
+                .where(conversations.c.user_email == user))
+            return {(r.title, r.content) for r in rows}
 
     def feedback_summary(self) -> dict:
         """Counts of helpful / not helpful answers, for the admin status page."""

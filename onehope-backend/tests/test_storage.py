@@ -4,7 +4,6 @@ on Postgres when TEST_DATABASE_URL is set.
 """
 
 import os
-import shutil
 import zipfile
 from datetime import datetime, timezone
 
@@ -215,6 +214,9 @@ def test_browser_chats_can_be_imported(store):
         {"title": "Empty", "messages": [{"role": "user", "content": "   "}]},
     ])
     assert n == 1
+    again = chats.import_local("ann@onehope.net", [
+        {"title": "Films", "messages": [{"role": "user", "content": "films?"}]}])
+    assert again == 0                                    # already there: not duplicated
     (only,) = chats.list_for("ann@onehope.net")
     assert only["title"] == "Films"
     assert [m["content"] for m in chats.get("ann@onehope.net", only["id"])["messages"]] == ["films?", "Lumo"]
