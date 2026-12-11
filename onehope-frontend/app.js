@@ -245,7 +245,7 @@ function _pollReindexStatus() {
 // ── WELCOME SCREEN HTML (reused by newChat) ───────────────────────────────────
 const WELCOME_HTML = `
   <div class="welcome-screen" id="welcomeScreen">
-    <div class="welcome-icon"><span>O</span></div>
+    <div class="welcome-icon"><img src="onehope-logo.png" alt=""></div>
     <h2>Welcome to <em>OneHope</em> Resources</h2>
     <p>I know every resource in the OneHope library — manuals, VDS documents, training materials, movies, brochures and more. Ask me anything and I'll find it for you.</p>
     <div class="suggestion-grid">
@@ -485,7 +485,7 @@ function appendAiBubble(text, sources, suggestions, needsClarification) {
   el.className = 'msg-group';
   el.innerHTML = `
     <div class="msg-ai">
-      <div class="ai-avatar"><span>O</span></div>
+      <div class="ai-avatar"><img src="onehope-logo.png" alt=""></div>
       <div class="msg-ai-content">
         <div class="ai-label">OneHope Assistant</div>
         <div class="msg-ai-bubble">${formatText(text)}${sourcesHTML}${pillsHTML}</div>
@@ -502,7 +502,7 @@ function appendErrorBubble(message) {
   el.className = 'msg-group';
   el.innerHTML = `
     <div class="msg-ai">
-      <div class="ai-avatar"><span>O</span></div>
+      <div class="ai-avatar"><img src="onehope-logo.png" alt=""></div>
       <div class="msg-ai-content">
         <div class="ai-label">OneHope Assistant</div>
         <div class="error-bubble">
@@ -521,7 +521,7 @@ function addTypingIndicator() {
   el.className = 'typing-indicator';
   el.id = 'typingIndicator';
   el.innerHTML = `
-    <div class="ai-avatar"><span>O</span></div>
+    <div class="ai-avatar"><img src="onehope-logo.png" alt=""></div>
     <div class="typing-bubble"><span></span><span></span><span></span></div>
   `;
   document.getElementById('messages').appendChild(el);
