@@ -76,31 +76,37 @@ class TermCorrector:
         for t in self.known:
             self.by_shape[(t[0], len(t))].append(t)
 
-    def expand(self, query: str, min_sim: float = 0.8) -> str:
+    def alternatives(self, query: str, min_sim: float = 0.8) -> dict:
+        """Other words to search for each query word: its British/American
+        spelling ("catalyse" → "catalyze") when the library has it — even if the
+        word typed is itself in the library, since different documents may
+        spell it differently — and, for words the library doesn't contain at
+        all, the closest library word ("sparck" → "spark")."""
         if not self.known:
-            return query
+            return {}
         tokens = [t for t in _TOKEN_RE.findall(_strip_accents(query.lower()))
-                  if len(t) >= 5 and t.isalpha() and t not in STOP_WORDS]
-        # British and American spellings of the same word ("catalyse" /
-        # "catalyze", "organisation" / "organization", "colour" / "color"):
-        # search both whenever the library has the other one — even when the
-        # word typed is itself in the library, since different documents may
-        # spell it differently.
+                  if len(t) >= 5 and t.isalpha() and t not in STOP_WORDS][:8]
+        out = {}
+        for token in tokens:
+            alts = [v for v in spelling_variants(token) if v in self.known]
+            if token not in self.known and not alts:
+                best, best_sim = None, min_sim
+                for length in range(len(token) - 2, len(token) + 3):
+                    for term in self.by_shape.get((token[0], length), ()):
+                        sim = SequenceMatcher(None, token, term).ratio()
+                        if sim > best_sim or (sim == best_sim and best is not None and term < best):
+                            best, best_sim = term, sim
+                if best:
+                    alts.append(best)
+            if alts:
+                out[token] = alts
+        return out
+
+    def expand(self, query: str, min_sim: float = 0.8) -> str:
+        """The query with every alternative word added (for the in-memory search)."""
         extra = []
-        for token in tokens[:8]:
-            for variant in spelling_variants(token):
-                if variant in self.known and variant not in extra:
-                    extra.append(variant)
-        unknown = [t for t in tokens if t not in self.known and not any(v in extra for v in spelling_variants(t))]
-        for token in unknown[:8]:
-            best, best_sim = None, min_sim
-            for length in range(len(token) - 2, len(token) + 3):
-                for term in self.by_shape.get((token[0], length), ()):
-                    sim = SequenceMatcher(None, token, term).ratio()
-                    if sim > best_sim or (sim == best_sim and best is not None and term < best):
-                        best, best_sim = term, sim
-            if best and best not in extra:
-                extra.append(best)
+        for alts in self.alternatives(query, min_sim).values():
+            extra += [a for a in alts if a not in extra]
         return f"{query} {' '.join(extra)}" if extra else query
 
 

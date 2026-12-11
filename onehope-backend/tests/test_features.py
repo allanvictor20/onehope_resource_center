@@ -447,3 +447,46 @@ def test_run_together_titles_are_found_by_their_words(backend, make_store):
         assert "CatalyzeExpressionVDSApril2025.pdf" in names[:2]
     assert services.library.get_catalog().search("catalyze expression")[0]["file_name"] == \
         "CatalyzeExpressionVDSApril2025.pdf"
+
+
+def test_alternatives_group_each_word_with_its_other_spellings():
+    from app.search.index import TermCorrector
+    corrector = TermCorrector(["catalyze", "catalyse", "spark", "families"])
+    assert corrector.alternatives("What is Catalyse?") == {"catalyse": ["catalyze"]}
+    assert corrector.alternatives("sparck famlies") == {"sparck": ["spark"], "famlies": ["families"]}
+    assert corrector.alternatives("Luganda resources") == {}
+
+
+@pytest.mark.skipif("postgres" not in BACKENDS, reason="needs TEST_DATABASE_URL")
+def test_a_word_spelt_two_ways_counts_once(make_store):
+    """The live case: other documents mention the programme — some with both
+    spellings — but the file named for it must come first."""
+    docs = [_doc("cz", "CatalyzeExpressionVDSApril2025.pdf",
+                 "Expressions of the value development scale for each age group. " + FILLER),
+            _doc("survey", "AD Member Survey.pdf",
+                 "Members of Catalyze answered. Some wrote catalyse, others catalyze. " * 3 + FILLER),
+            _doc("sermon", "Sermon Notes.pdf", "Leaders catalyse growth in the church. " + FILLER),
+            _doc("manual", "Facilitator Manual.docx", "Sessions for facilitators and youth workers. " + FILLER)]
+    services = _services(make_store, "postgres", docs)
+    keyword = services.library.pg.keyword("What is Catalyse?",
+                                          alternatives=services.library.pg.corrector.alternatives("What is Catalyse?"))
+    assert keyword[0]["file_name"] == "CatalyzeExpressionVDSApril2025.pdf"
+    assert services.library.search("What is Catalyse?")[0]["file_name"] == "CatalyzeExpressionVDSApril2025.pdf"
+
+
+def test_a_dropped_first_database_connection_is_retried(tmp_path, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from app.db import store as store_module
+    calls, real = [], store_module.upgrade_database
+
+    def flaky(engine):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationalError("SELECT 1", {}, Exception("SSL connection has been closed unexpectedly"))
+        return real(engine)
+
+    monkeypatch.setattr(store_module, "upgrade_database", flaky)
+    monkeypatch.setattr(store_module.time, "sleep", lambda s: None)
+    s = store_module.DocStore(f"sqlite:///{tmp_path / 'r.db'}")
+    assert len(calls) == 2 and s.counts() == {}
+    s.engine.dispose()

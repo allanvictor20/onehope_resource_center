@@ -15,10 +15,12 @@ DATABASE_URL picks the database:
 """
 
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 
 from sqlalchemy import create_engine, delete, func, insert, select, update
+from sqlalchemy.exc import OperationalError
 
 from app.config import BACKEND_DIR, get_settings
 from app.core.chunking import chunk_sections
@@ -67,12 +69,29 @@ class DocStore:
             # Neon/Supabase close idle connections; check before use.
             kwargs.update(pool_pre_ping=True, pool_recycle=300, pool_size=3, max_overflow=2)
         self.engine = create_engine(self.url, **kwargs)
-        upgrade_database(self.engine)
+        self._open_with_retries()
         # This process is the only writer, so the file list can be cached in
         # memory. A sync where nothing changed then never touches the database,
         # which lets a free Neon/Supabase database sleep between changes.
         self._snapshot: Optional[dict] = None
         logger.info(f"Document store: {'SQLite (local file)' if self.is_sqlite else 'Postgres'}")
+
+    def _open_with_retries(self, attempts: int = 4) -> None:
+        """Runs the migrations, retrying if the connection drops. A free Neon
+        database that has been asleep can close the very first connection
+        while it wakes up."""
+        for attempt in range(1, attempts + 1):
+            try:
+                upgrade_database(self.engine)
+                return
+            except OperationalError as e:
+                if attempt == attempts:
+                    raise
+                wait = 3 * attempt
+                logger.warning(f"Database connection failed ({str(e).splitlines()[0][:120]}); "
+                               f"retrying in {wait}s ({attempt}/{attempts - 1})")
+                self.engine.dispose()
+                time.sleep(wait)
 
     # ── documents ─────────────────────────────────────────────────────────────
 
