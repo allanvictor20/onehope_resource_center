@@ -79,9 +79,19 @@ class TermCorrector:
     def expand(self, query: str, min_sim: float = 0.8) -> str:
         if not self.known:
             return query
+        tokens = [t for t in _TOKEN_RE.findall(_strip_accents(query.lower()))
+                  if len(t) >= 5 and t.isalpha() and t not in STOP_WORDS]
+        # British and American spellings of the same word ("catalyse" /
+        # "catalyze", "organisation" / "organization", "colour" / "color"):
+        # search both whenever the library has the other one — even when the
+        # word typed is itself in the library, since different documents may
+        # spell it differently.
         extra = []
-        unknown = [t for t in _TOKEN_RE.findall(_strip_accents(query.lower()))
-                   if len(t) >= 5 and t.isalpha() and t not in self.known and t not in STOP_WORDS]
+        for token in tokens[:8]:
+            for variant in spelling_variants(token):
+                if variant in self.known and variant not in extra:
+                    extra.append(variant)
+        unknown = [t for t in tokens if t not in self.known and not any(v in extra for v in spelling_variants(t))]
         for token in unknown[:8]:
             best, best_sim = None, min_sim
             for length in range(len(token) - 2, len(token) + 3):
@@ -89,9 +99,32 @@ class TermCorrector:
                     sim = SequenceMatcher(None, token, term).ratio()
                     if sim > best_sim or (sim == best_sim and best is not None and term < best):
                         best, best_sim = term, sim
-            if best:
+            if best and best not in extra:
                 extra.append(best)
         return f"{query} {' '.join(extra)}" if extra else query
+
+
+# Word endings that differ between British and American spelling.
+_SPELLING_PAIRS = (
+    ("isation", "ization"), ("isations", "izations"),
+    ("ising", "izing"), ("ised", "ized"), ("ises", "izes"), ("ise", "ize"),
+    ("ysing", "yzing"), ("ysed", "yzed"), ("yses", "yzes"), ("yse", "yze"),
+    ("ours", "ors"), ("our", "or"), ("oured", "ored"), ("ouring", "oring"),
+    ("tre", "ter"), ("tres", "ters"),
+    ("elled", "eled"), ("elling", "eling"), ("ogue", "og"),
+)
+
+
+def spelling_variants(word: str) -> list:
+    """The other spelling(s) of a word, by ending: "catalyse" → ["catalyze"]."""
+    out = []
+    for british, american in _SPELLING_PAIRS:
+        for a, b in ((british, american), (american, british)):
+            if word.endswith(a) and len(word) - len(a) >= 3:
+                variant = word[: -len(a)] + b
+                if variant != word and variant not in out:
+                    out.append(variant)
+    return out
 
 
 # ── PASSAGE SEARCH ────────────────────────────────────────────────────────────
