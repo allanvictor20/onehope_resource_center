@@ -394,3 +394,40 @@ def test_settings_read_the_original_variable_names(monkeypatch):
     assert s.allowed_domain == "onehope.net"
     assert s.rate_limit_per_minute == 10 and s.sync_interval_minutes == 1 and s.max_file_mb == 25
     assert s.sync_mode == "inline" and s.embeddings == "off"
+
+
+
+# ── BRITISH AND AMERICAN SPELLINGS ────────────────────────────────────────────
+
+def test_spelling_variants():
+    from app.search.index import spelling_variants
+    assert spelling_variants("catalyse") == ["catalyze"]
+    assert "catalyse" in spelling_variants("catalyze")
+    assert "organization" in spelling_variants("organisation")
+    assert "color" in spelling_variants("colour") and "colour" in spelling_variants("color")
+    assert "center" in spelling_variants("centre")
+    assert spelling_variants("luganda") == [] and spelling_variants("ise") == []
+
+
+def test_both_spellings_are_searched_even_when_both_are_in_the_library():
+    from app.search.index import TermCorrector
+    corrector = TermCorrector(["catalyze", "catalyse", "programme", "spark"])
+    assert "catalyze" in corrector.expand("what is catalyse").split()
+    assert "catalyse" in corrector.expand("what is catalyze").split()
+    only_american = TermCorrector(["catalyze", "spark"])
+    assert only_american.expand("what is catalyse") == "what is catalyse catalyze"
+    assert TermCorrector(["catalyze"]).expand("Luganda resources") == "Luganda resources"
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_british_spelling_finds_american_titled_resources(backend, make_store):
+    docs = [_doc("cz", "Catalyze Facilitator Guide.pdf",
+                 "The Catalyze programme equips young leaders to catalyze change in their schools. " + FILLER),
+            # Another document happens to use the British spelling once.
+            _doc("other", "Annual Notes.pdf", "We hope to catalyse partnerships next year. " + FILLER),
+            _doc("spark", "Spark Teacher Guide.pdf", "Spark sessions prepare teachers. " + FILLER)]
+    services = _services(make_store, backend, docs)
+    hits = services.library.search("What is Catalyse?")
+    assert hits and hits[0]["file_name"] == "Catalyze Facilitator Guide.pdf"
+    body = client_for(services).post("/chat", json={"message": "What is Catalyse?"}).json()
+    assert body["sources"][0]["file_name"] == "Catalyze Facilitator Guide.pdf"
