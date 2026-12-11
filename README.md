@@ -145,10 +145,14 @@ API key, no account, no card. It adds roughly 150 MB of memory on Render, which 
 because the in-memory search index is gone once Postgres is in use — check `memory_mb`
 in `/index-status` after switching it on.
 
-**D. Measure search quality** — copy `onehope-backend/eval/questions.example.csv` to
-`eval/questions.csv`, replace the examples with 30–50 real staff questions and the file
-each should find, then run `python -m scripts.evaluate_search eval/questions.csv`. Run it
-before and after a change (for example `EMBEDDINGS=off` vs `local`) and compare.
+**D. Measure search quality** — `onehope-backend/eval/questions.csv` lists staff
+questions and part of the file name each should find (`note` column: anything you like).
+Add real questions over time — 30–50 gives a reliable score. Then in GitHub go to
+**Actions → Evaluate search → Run workflow**: it scores every question with keyword
+search only and with search by meaning, side by side, and lists questions whose expected
+file doesn't exist in the library. (The repository is public, so the log is too.) To run
+it privately instead: `python -m scripts.evaluate_search eval/questions.csv --compare`
+with `DATABASE_URL` and `EMBEDDINGS=local` set.
 
 **Saved conversations and feedback** are on by default (`STORE_CONVERSATIONS=true`).
 Chats a person already had in their browser are copied to the server the first time they

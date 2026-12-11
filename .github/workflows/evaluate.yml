@@ -1,0 +1,45 @@
+# Measures search quality on the questions in onehope-backend/eval/questions.csv,
+# against the live library: once with keyword search only, once with search by
+# meaning added. Run it by hand (Actions tab → Evaluate search → Run workflow)
+# after changing the questions or anything about search.
+#
+# Uses the DATABASE_URL secret (read-only use: nothing is changed).
+# Note: this repository is public, so the log — questions, file names, scores —
+# can be read by anyone.
+name: Evaluate search
+
+on:
+  workflow_dispatch:
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: onehope-backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      EMBEDDINGS: local
+      SYNC_MODE: external
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: onehope-backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Cache the embedding model
+        uses: actions/cache@v6
+        with:
+          path: onehope-backend/.model_cache
+          key: embedding-model-bge-small-en-v1.5
+      - name: Evaluate
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::The DATABASE_URL secret is not set."
+            exit 1
+          fi
+          python -m scripts.evaluate_search eval/questions.csv --compare 2>/dev/null | tee result.txt
+          { echo '## Search evaluation'; echo '```'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
