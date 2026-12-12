@@ -51,6 +51,7 @@ class Report:
     not_in_library: list = field(default_factory=list)
     ranks: dict = field(default_factory=dict)        # question → rank (None = not found)
     top: dict = field(default_factory=dict)          # question → [(file name, why chosen)] top 3
+    focused: dict = field(default_factory=dict)      # question → the one file it named (app/search/focus.py)
 
     @property
     def mrr(self) -> float:
@@ -70,6 +71,9 @@ class Report:
             lines.append("\nNot found:")
             lines += [f"  - {q}  (expected: {e}; got: {', '.join(got[:3]) or 'nothing'})"
                       for q, e, got in self.misses]
+        if self.focused:
+            lines.append("\nQuestions treated as naming one file (the AI gets more of that file):")
+            lines += [f"  - {q}  → {f}" for q, f in self.focused.items()]
         if self.not_in_library:
             lines.append("\nExpected file isn't in the library (fix these rows; not scored):")
             lines += [f"  - {q}  (expected: {e})" for q, e in self.not_in_library]
@@ -98,6 +102,8 @@ def evaluate(questions: list, library, known_names: Optional[list] = None) -> Re
             continue
         report.total += 1
         turn = prepare_turn(question, [], library)
+        if turn.focus:
+            report.focused[question] = turn.focus
         names = [s["file_name"] for s in turn.sources]
         report.top[question] = list(zip(names, turn.source_origins))[:3]
         rank = next((i for i, name in enumerate(names, 1) if any(e in name.lower() for e in expected)), None)
@@ -156,6 +162,9 @@ def comparison_text(keyword_only: Report, with_meaning: Report) -> str:
     if misses:
         lines.append("\nStill not found with meaning search:")
         lines += [f"  - {q}  (expected: {e}; got: {', '.join(got[:3]) or 'nothing'})" for q, e, got in misses]
+    if with_meaning.focused:
+        lines.append("\nQuestions treated as naming one file (the AI gets more of that file):")
+        lines += [f"  - {q}  → {f}" for q, f in with_meaning.focused.items()]
     if with_meaning.not_in_library:
         lines.append("\nExpected file isn't in the library (fix these rows; not scored):")
         lines += [f"  - {q}  (expected: {e})" for q, e in with_meaning.not_in_library]
