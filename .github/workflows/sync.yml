@@ -57,6 +57,11 @@ jobs:
           cache: pip
           cache-dependency-path: onehope-backend/requirements.txt
       - run: pip install -r requirements.txt
+      # Small free programs that read old Word (.doc) and Excel (.xls) files.
+      - name: Install readers for old Office files
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends antiword catdoc \
+            || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends antiword catdoc)
 
       - name: Restore what the last run saw
         uses: actions/cache/restore@v6

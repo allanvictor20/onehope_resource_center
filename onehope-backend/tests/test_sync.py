@@ -401,3 +401,15 @@ def test_raising_the_size_limit_reads_files_skipped_before(store, drive, monkeyp
     result = sync(store, drive)
     assert store.snapshot()["deck"]["status"] == INDEXED
     assert drive.extract_calls == ["deck"] and result.updated == 1
+
+
+def test_files_of_a_newly_readable_type_are_read_without_an_edit(store, drive, monkeypatch):
+    """An old .ppt stored as unsupported is read once the sync can read that type."""
+    drive.add("old", "Vision Casting - Sept 21st.ppt", "application/vnd.ms-powerpoint", text=LONG)
+    monkeypatch.setattr(drive_sync, "is_extractable", lambda mime: False)
+    sync(store, drive)
+    assert store.snapshot()["old"]["status"] == UNSUPPORTED
+
+    monkeypatch.setattr(drive_sync, "is_extractable", lambda mime: True)
+    sync(store, drive)
+    assert store.snapshot()["old"]["status"] == INDEXED

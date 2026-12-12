@@ -23,6 +23,8 @@ from app.search.catalog import _strip_generic
 from app.core.text import display_name, doc_key
 from app.llm.prompt import SYSTEM_PROMPT, STREAM_SYSTEM_PROMPT, build_context_block
 from app.search.context import build_context
+from app.search.focus import FOCUS_CONTEXT_CHARS, FOCUS_PASSAGES, is_overview, named_document
+from app.drive.reader import extract_file_id
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,8 @@ class Turn:
     # Why each source was chosen ("list", "language", "title", "passage") —
     # for the search evaluation report; not sent to the browser.
     source_origins: list = field(default_factory=list)
+    # The one file the question is about, when it names one (app/search/focus.py)
+    focus: Optional[str] = None
 
     def model_messages(self, streaming: bool = False) -> list:
         template = STREAM_SYSTEM_PROMPT if streaming else SYSTEM_PROMPT
@@ -81,10 +85,25 @@ def search_query_for(message: str, history: list, llm) -> str:
 
 def prepare_turn(message: str, history: list, library, llm=None) -> Turn:
     search_query = search_query_for(message, history, llm)
-
-    results = library.search(search_query)
-    doc_context, used_chunks = build_context(results)
     catalog = library.get_catalog()
+
+    # "Take me through the Stewarding AI ET slides": give the AI much more of
+    # that one file (in its own order) instead of 2 passages among 6.
+    focus_entry = named_document(search_query, catalog.entries)
+    results, focus = [], None
+    if focus_entry:
+        file_id = extract_file_id(focus_entry.get("drive_url", ""))
+        if file_id:
+            results = library.document_passages(file_id, search_query, FOCUS_PASSAGES,
+                                                is_overview(search_query, focus_entry))
+        if results:
+            focus = display_name(focus_entry["file_name"])
+            logger.info(f"Question names one file — using {len(results)} passages from it: {focus}")
+    if results:
+        doc_context, used_chunks = build_context(results, max_chars=FOCUS_CONTEXT_CHARS)
+    else:
+        results = library.search(search_query)
+        doc_context, used_chunks = build_context(results)
 
     # "What films do we have?" — list that type of file directly, since the
     # titles rarely contain the word the user asked with.
@@ -134,5 +153,5 @@ def prepare_turn(message: str, history: list, library, llm=None) -> Turn:
         message=message, search_query=search_query, sources=sources, used_chunks=used_chunks,
         catalog_hits=catalog_hits, listed=listed, kind=kind, history=list(history),
         context_block=build_context_block(doc_context, catalog_hits, listed, kind),
-        source_origins=origins,
+        source_origins=origins, focus=focus,
     )

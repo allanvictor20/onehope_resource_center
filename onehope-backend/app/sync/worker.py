@@ -68,7 +68,7 @@ def can_skip(previous: dict, fingerprint: str, full: bool, now: Optional[datetim
 
 # Bump when the way passages are prepared for search changes, so the next run
 # reaches the database and updates them even if Drive itself is unchanged.
-SEARCH_FORMAT = "2"     # 2: searchable titles (extension removed, joined words split)
+SEARCH_FORMAT = "3"     # 2: searchable titles; 3: old .ppt/.doc/.xls and .csv/.txt are read
 
 
 def _settings_marker(settings: Settings) -> str:
