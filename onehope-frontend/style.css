@@ -35,9 +35,12 @@ body {
 }
 
 /* ── SIDEBAR ── */
+/* White, as the slides' content pages: teal-blue (navy) text and headings,
+   orange for the one main action and for highlights. */
 .sidebar {
   width: var(--sidebar-w);
-  background: var(--navy);
+  background: var(--white);
+  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -48,10 +51,19 @@ body {
 }
 .sidebar-logo {
   padding: 20px 18px 16px;
-  border-bottom: 1px solid rgba(255,255,255,0.1);
   display: flex;
   align-items: center;
   gap: 10px;
+  position: relative;
+}
+/* A short orange rule under the logo, like the underline on the slide titles */
+.sidebar-logo::after {
+  content: '';
+  position: absolute;
+  left: 18px; bottom: 0;
+  width: 44px; height: 3px;
+  border-radius: 3px;
+  background: var(--orange);
 }
 .logo-circle {
   width: 38px; height: 38px;
@@ -60,104 +72,102 @@ body {
 }
 .logo-circle img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .logo-text { display: flex; flex-direction: column; }
-/* "One" in white (teal-blue on light backgrounds), "Hope" in orange — as in the OneHope wordmark */
+/* "One" in teal-blue, "Hope" in orange — as in the OneHope wordmark */
 .logo-text .brand { font-size: 15px; font-weight: 700; color: var(--orange); letter-spacing: -0.3px; }
-.logo-text .brand span { color: white; }
-.logo-text .tagline { font-size: 10px; color: rgba(255,255,255,0.6); font-weight: 300; letter-spacing: 0.3px; }
+.logo-text .brand span { color: var(--navy); }
+.logo-text .tagline { font-size: 10px; color: var(--text-muted); font-weight: 400; letter-spacing: 0.3px; }
 
 .sidebar-new-chat {
-  margin: 14px 14px 0;
+  margin: 18px 14px 0;
   background: var(--orange);
   border: none;
-  border-radius: 10px;
-  padding: 10px 14px;
+  border-radius: 999px;
+  padding: 11px 16px;
   color: white;
   font-family: 'Sora', sans-serif;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 8px;
-  transition: background 0.2s;
+  transition: background 0.2s, box-shadow 0.2s, transform 0.15s;
   width: calc(100% - 28px);
+  box-shadow: 0 4px 14px rgba(247,148,47,0.28);
 }
-.sidebar-new-chat:hover { background: var(--orange-light); }
+.sidebar-new-chat:hover { background: var(--orange-light); transform: translateY(-1px); }
 .sidebar-new-chat svg { width: 15px; height: 15px; fill: white; flex-shrink: 0; }
 
 .sidebar-section-label {
-  padding: 16px 18px 6px;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--teal);
+  padding: 20px 18px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--orange);
   text-transform: uppercase;
-  letter-spacing: 0.8px;
+  letter-spacing: 1px;
 }
 .sidebar-chats {
   flex: 1;
   overflow-y: auto;
-  padding: 0 8px 8px;
+  padding: 0 10px 10px;
 }
 .sidebar-chats::-webkit-scrollbar { width: 3px; }
-.sidebar-chats::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.15); border-radius: 2px; }
+.sidebar-chats::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
 
 .chat-item {
-  padding: 9px 10px;
-  border-radius: 8px;
-  font-size: 12.5px;
-  color: rgba(255,255,255,0.65);
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--navy);
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 8px;
-  transition: all 0.15s;
+  transition: background 0.15s, color 0.15s;
   position: relative;
 }
-.chat-item:hover { background: rgba(255,255,255,0.08); color: white; }
-.chat-item.active { background: rgba(108,200,204,0.2); color: white; box-shadow: inset 3px 0 0 var(--teal); }
+.chat-item:hover { background: var(--navy-pale); }
+.chat-item.active { background: var(--orange-pale); color: var(--navy-dark); font-weight: 600; box-shadow: inset 3px 0 0 var(--orange); }
 .chat-item-text {
   flex: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.chat-item svg { width: 13px; height: 13px; fill: currentColor; flex-shrink: 0; opacity: 0.7; }
 .chat-item-delete {
   display: none;
   background: none;
   border: none;
   cursor: pointer;
-  color: rgba(255,255,255,0.4);
+  color: var(--text-light);
   padding: 2px;
   border-radius: 4px;
   flex-shrink: 0;
   transition: color 0.15s;
 }
 .chat-item:hover .chat-item-delete { display: flex; align-items: center; }
-.chat-item-delete:hover { color: #fc8181; }
-.chat-item-delete svg { width: 12px; height: 12px; fill: currentColor; opacity: 1; }
+.chat-item-delete:hover { color: #e53e3e; }
+.chat-item-delete svg { width: 13px; height: 13px; fill: currentColor; }
 
 .no-history {
   padding: 12px 10px;
   font-size: 12px;
-  color: rgba(255,255,255,0.4);
+  color: var(--text-light);
   font-style: italic;
   text-align: center;
 }
 
 .sidebar-footer {
-  padding: 14px;
-  border-top: 1px solid rgba(255,255,255,0.1);
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--border);
 }
 .model-badge {
-  background: rgba(255,255,255,0.08);
-  border-radius: 8px;
-  padding: 8px 10px;
+  padding: 6px 4px 0;
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 11px;
-  color: rgba(255,255,255,0.5);
+  color: var(--text-muted);
 }
 .model-badge .dot {
   width: 6px; height: 6px;
@@ -176,6 +186,7 @@ body {
   flex-direction: column;
   height: 100vh;
   overflow: hidden;
+  position: relative;
 }
 
 /* ── TOP BAR ── */
@@ -228,7 +239,7 @@ body {
 .messages-inner {
   max-width: 780px;
   margin: 0 auto;
-  padding: 28px 24px 16px;
+  padding: 28px 24px 150px;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -342,8 +353,8 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 11px;
-  border-radius: 20px;
+  padding: 6px 14px;
+  border-radius: 999px;
   font-size: 12px;
   font-weight: 500;
   background: var(--orange-pale);
@@ -365,8 +376,8 @@ body {
   background: var(--teal-pale);
   border: 1px solid #BDE5E7;
   color: var(--navy-dark);
-  border-radius: 20px;
-  padding: 6px 14px;
+  border-radius: 999px;
+  padding: 7px 16px;
   font-size: 13px;
   cursor: pointer;
   transition: background 0.2s, border-color 0.2s;
@@ -378,8 +389,8 @@ body {
   background: var(--orange-pale);
   border: 1px solid #F8C995;
   color: #8A4A0B;
-  border-radius: 20px;
-  padding: 6px 14px;
+  border-radius: 999px;
+  padding: 7px 16px;
   font-size: 13px;
   cursor: pointer;
   transition: background 0.2s;
@@ -431,24 +442,29 @@ body {
 .error-bubble svg { fill: #c53030; width: 15px; height: 15px; flex-shrink: 0; margin-top: 1px; }
 
 /* ── INPUT AREA ── */
+/* Floats over the conversation, as in ChatGPT and Gemini: no panel behind it,
+   just a soft fade so messages scrolling underneath don't clash with it. */
 .input-section {
-  background: var(--surface);
-  border-top: 1px solid var(--border);
-  padding: 16px 24px 20px;
-  flex-shrink: 0;
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  padding: 28px 24px 14px;
+  background: linear-gradient(to bottom, rgba(244,247,248,0) 0%, var(--bg) 45%);
+  pointer-events: none;           /* the fade never blocks clicks… */
+  z-index: 5;
 }
-.input-outer { max-width: 780px; margin: 0 auto; }
+.input-outer { max-width: 780px; margin: 0 auto; pointer-events: auto; }  /* …the bar does */
 .input-box {
-  background: var(--bg);
-  border: 1.5px solid var(--border);
-  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 28px;
   display: flex;
   align-items: flex-end;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 12px 12px 12px 22px;
+  box-shadow: 0 6px 24px rgba(24,87,122,0.12), 0 1px 3px rgba(0,0,0,0.05);
   transition: border-color 0.2s, box-shadow 0.2s;
 }
-.input-box:focus-within { border-color: var(--navy); box-shadow: 0 0 0 3px rgba(24,87,122,0.1); background: var(--surface); }
+.input-box:focus-within { border-color: var(--navy-light); box-shadow: 0 8px 28px rgba(24,87,122,0.18), 0 0 0 3px rgba(24,87,122,0.08); }
 textarea {
   flex: 1;
   border: none;
@@ -459,15 +475,16 @@ textarea {
   color: var(--text);
   resize: none;
   min-height: 24px;
-  max-height: 120px;
+  max-height: 160px;
   line-height: 1.6;
+  padding: 6px 0;
 }
 textarea::placeholder { color: var(--text-light); }
 .send-btn {
-  width: 36px; height: 36px;
+  width: 38px; height: 38px;
   background: var(--navy);
   border: none;
-  border-radius: 10px;
+  border-radius: 50%;
   cursor: pointer;
   display: flex; align-items: center; justify-content: center;
   transition: all 0.2s;
@@ -479,8 +496,8 @@ textarea::placeholder { color: var(--text-light); }
 .input-hint {
   text-align: center;
   font-size: 11px;
-  color: var(--text-light);
-  margin-top: 10px;
+  color: var(--text-muted);
+  margin-top: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -501,7 +518,8 @@ textarea::placeholder { color: var(--text-light); }
   .suggestion-grid { grid-template-columns: 1fr; }
   .welcome-screen h2 { font-size: 24px; }
   .messages-inner { padding: 16px 14px 10px; }
-  .input-section { padding: 12px 14px 16px; }
+  .input-section { padding: 22px 12px 10px; }
+  .messages-inner { padding-bottom: 130px; }
   .status-pill span:not(.dot) { display: none; }
   .topbar-title { font-size: 14px; }
   .msg-user-bubble { max-width: 88%; }
@@ -574,10 +592,10 @@ textarea::placeholder { color: var(--text-light); }
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  padding: 0.6rem 0.8rem;
-  background: rgba(255,255,255,0.06);
-  border-radius: 10px;
-  margin-bottom: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  background: var(--navy-pale);
+  border-radius: 14px;
+  margin-bottom: 0.25rem;
 }
 
 .user-avatar {
@@ -598,11 +616,11 @@ textarea::placeholder { color: var(--text-light); }
 .user-name {
   font-size: 0.78rem;
   font-weight: 600;
-  color: var(--text-primary, #fff);
+  color: var(--navy);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 120px;
+  max-width: 160px;
 }
 
 .sign-out-btn {
@@ -610,48 +628,14 @@ textarea::placeholder { color: var(--text-light); }
   border: none;
   cursor: pointer;
   font-size: 0.7rem;
-  color: var(--text-secondary, #aaa);
+  font-family: inherit;
+  color: var(--text-muted);
   padding: 0;
   text-align: left;
 }
 
 .sign-out-btn:hover {
-  color: var(--text-primary, #fff);
-}
-
-/* ── RE-INDEX BUTTON ─────────────────────────────────────────────────────────── */
-
-.reindex-btn {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  width: 100%;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid rgba(255,255,255,0.1);
-  border-radius: 8px;
-  color: var(--text-secondary, #aaa);
-  cursor: pointer;
-  font-size: 0.78rem;
-  padding: 0.5rem 0.75rem;
-  margin-bottom: 0.5rem;
-  transition: background 0.15s, color 0.15s;
-}
-
-.reindex-btn:hover:not(:disabled) {
-  background: rgba(255,255,255,0.12);
-  color: var(--text-primary, #fff);
-}
-
-.reindex-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.reindex-btn svg {
-  width: 14px;
-  height: 14px;
-  fill: currentColor;
-  flex-shrink: 0;
+  color: var(--orange);
 }
 
 /* ── STATUS PILL OFFLINE STATE ───────────────────────────────────────────────── */
@@ -712,25 +696,26 @@ textarea::placeholder { color: var(--text-light); }
 /* As on the slides: in the bottom-right corner of the page (while the welcome
    screen shows), and peeking out from the sign-in card's edge. */
 .messages-wrap { position: relative; }
-.messages-wrap:has(.welcome-screen:not([style*="none"]))::before,
-.messages-wrap:has(.welcome-screen:not([style*="none"]))::after,
+.main:has(.welcome-screen:not([style*="none"]))::before,
+.main:has(.welcome-screen:not([style*="none"]))::after,
 .auth-card::before, .auth-card::after {
   content: '';
   position: absolute;
   pointer-events: none;
+  z-index: 6;
 }
-.messages-wrap:has(.welcome-screen:not([style*="none"]))::before, .auth-card::before {
+.main:has(.welcome-screen:not([style*="none"]))::before, .auth-card::before {
   background: var(--teal);
   border-radius: 50% 50% 50% 0 / 55% 55% 45% 0;
 }
-.messages-wrap:has(.welcome-screen:not([style*="none"]))::after, .auth-card::after {
+.main:has(.welcome-screen:not([style*="none"]))::after, .auth-card::after {
   background: var(--orange);
   border-radius: 0 50% 50% 50%;
 }
-.messages-wrap:has(.welcome-screen:not([style*="none"]))::before { width: 52px; height: 46px; right: -12px; bottom: 76px; }
-.messages-wrap:has(.welcome-screen:not([style*="none"]))::after  { width: 62px; height: 62px; right: -16px; bottom: 10px; }
+.main:has(.welcome-screen:not([style*="none"]))::before { width: 52px; height: 46px; right: -12px; bottom: 76px; }
+.main:has(.welcome-screen:not([style*="none"]))::after  { width: 62px; height: 62px; right: -16px; bottom: 10px; }
 .auth-card::before { width: 50px; height: 44px; right: -18px; bottom: 62px; }
 .auth-card::after  { width: 60px; height: 60px; right: -22px; bottom: 0; }
 @media (max-width: 768px) {
-  .messages-wrap::before, .messages-wrap::after { display: none; }
+  .main::before, .main::after { display: none; }
 }

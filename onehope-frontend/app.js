@@ -216,16 +216,13 @@ function _isServerId(id) {
   return Boolean(id) && !String(id).startsWith('chat_');
 }
 
-// Asks the server who we are: administrators see the sync button, and newer
-// servers keep chat history so it follows you between devices.
+// Asks the server who we are. Newer servers keep chat history so it follows
+// you between devices. (Drive is synced automatically every 15 minutes.)
 async function _loadProfile() {
-  const btn = document.getElementById('reindexBtn');
-  if (btn) btn.style.display = 'none';
   try {
     const res = await fetch(`${BACKEND_URL}/me`, { headers: _authHeaders() });
     if (!res.ok) return;
     const me = await res.json();
-    if (btn && me.is_admin) btn.style.display = '';
     if (me.email) _currentEmail = me.email;
     if (me.history_on_server) {
       serverHistory = true;
@@ -287,61 +284,6 @@ async function refreshServerSidebar() {
 }
 
 
-// ── RE-INDEX BUTTON ───────────────────────────────────────────────────────────
-
-async function triggerReindex() {
-  const btn = document.getElementById('reindexBtn');
-  const label = document.getElementById('reindexLabel');
-
-  btn.disabled = true;
-  label.textContent = 'Refreshing…';
-
-  try {
-    const res = await fetch(`${BACKEND_URL}/reindex`, {
-      method: 'POST',
-      headers: _authHeaders(),
-    });
-    const data = await res.json().catch(() => ({}));
-
-    if (!res.ok) {
-      label.textContent = res.status === 403 ? 'Admins only' : 'Sync failed';
-      if (data.detail) console.warn('Sync:', data.detail);
-    } else if (data.status === 'already_running') {
-      label.textContent = 'Already running…';
-    } else {
-      label.textContent = 'Syncing…';
-      // Poll index-status until done
-      _pollReindexStatus();
-    }
-  } catch {
-    label.textContent = 'Failed — server offline?';
-  }
-
-  setTimeout(() => {
-    btn.disabled = false;
-    label.textContent = 'Sync from Drive';
-  }, 5000);
-}
-
-function _pollReindexStatus() {
-  const interval = setInterval(async () => {
-    try {
-      const res = await fetch(`${BACKEND_URL}/index-status`, { headers: _authHeaders() });
-      if (!res.ok) { clearInterval(interval); return; }
-      const data = await res.json();
-      if (!data.in_progress) {
-        clearInterval(interval);
-        const label = document.getElementById('statusLabel');
-        if (label) label.textContent = `${data.total_docs} docs`;
-        console.log('✅ Drive sync complete.');
-      }
-    } catch {
-      clearInterval(interval);
-    }
-  }, 3000);
-}
-
-
 // ── WELCOME SCREEN HTML (reused by newChat) ───────────────────────────────────
 const WELCOME_HTML = `
   <div class="welcome-screen" id="welcomeScreen">
@@ -396,7 +338,6 @@ function renderSidebar() {
     item.className = 'chat-item' + (session.id === currentChatId ? ' active' : '');
     item.dataset.id = session.id;
     item.innerHTML = `
-      <svg viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
       <span class="chat-item-text">${escapeHtml(session.title)}</span>
       <button class="chat-item-delete" title="Delete">
         <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
