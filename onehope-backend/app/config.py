@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     sync_github_repo: str = ""          # e.g. allanvictor20/onehope_resource_center
     sync_github_workflow: str = "sync.yml"
     sync_github_ref: str = "main"
+    # With the token set, the server also lists Drive (at most this often, and
+    # only while someone is using the app) and starts the sync as soon as a
+    # file is added, edited, renamed or removed. 0 turns this off.
+    drive_watch_seconds: int = 120
 
     # ── Search by meaning ────────────────────────────────────────────────────
     # off   → keyword search only

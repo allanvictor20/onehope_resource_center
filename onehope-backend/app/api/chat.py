@@ -69,6 +69,7 @@ def _start(req: ChatRequest, user: dict, services: Services):
     email = user_email(user)
     logger.info(f"Question from {email}: {message[:80]}")
     services.check_for_library_changes()
+    services.watch_drive()
 
     conv_id = req.conversation_id if services.chats is not None else None
     if conv_id and conv_id != "new" and services.chats.owns(email, conv_id):

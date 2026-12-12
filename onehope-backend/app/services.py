@@ -21,6 +21,7 @@ from app.llm.groq import LLM
 from app.search.embeddings import build_embedder
 from app.search.vectors import VectorStore
 from app.sync.runner import SyncRunner
+from app.sync.watch import DriveWatcher
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,14 @@ class Services:
     embedder: object = None
     vectors: Optional[VectorStore] = None
     rate_limiter: RateLimiter = field(default_factory=RateLimiter)
+    drive_watcher: Optional[DriveWatcher] = None
     _last_change_check: float = 0.0
+
+    def watch_drive(self) -> None:
+        """Someone is using the app: start the GitHub sync if Drive changed
+        (see app/sync/watch.py). Returns immediately."""
+        if self.drive_watcher is not None:
+            self.drive_watcher.poke()
 
     def check_for_library_changes(self) -> None:
         """With SYNC_MODE=external another process syncs Drive. This checks
@@ -93,6 +101,7 @@ def build_services(settings: Settings, store: Optional[DocStore] = None, llm: Op
 
     library = Library(store, settings, vectors, embedder)
     return Services(
+        drive_watcher=DriveWatcher(settings, lambda: library.doc_meta),
         settings=settings,
         store=store,
         library=library,

@@ -177,7 +177,7 @@ class DocStore:
         """Yields stored files one at a time (with text), so the whole library
         never has to be in memory at once."""
         cols = [documents.c.file_id, documents.c.name, documents.c.folder, documents.c.drive_url,
-                documents.c.mime_type, documents.c.status]
+                documents.c.mime_type, documents.c.modified_time, documents.c.status]
         with self.engine.connect() as conn:
             ids = [r.file_id for r in conn.execute(select(documents.c.file_id).order_by(documents.c.name))]
         for i in range(0, len(ids), batch):

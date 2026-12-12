@@ -50,10 +50,11 @@ Check: signed in as an admin, open `https://<your-app>.onrender.com/index-status
 
 Check: add a test file to the Drive folder; within ~15 minutes it is answerable.
 
-*Optional — keep the "Sync from Drive" button:* GitHub → your profile → **Settings →
+*Recommended — new files within minutes (GitHub often delays its schedule):* GitHub → your profile → **Settings →
 Developer settings → Fine-grained tokens** → Generate. Repository access: only this
 repository. Permissions: **Actions: Read and write**. On Render set `SYNC_GITHUB_TOKEN` to the
-token and `SYNC_GITHUB_REPO` to `allanvictor20/onehope_resource_center`.
+token and `SYNC_GITHUB_REPO` to `allanvictor20/onehope_resource_center`. The server then starts the
+sync itself as soon as it sees a Drive change, and the admin "Sync from Drive" button appears.
 
 ### Step 4 — search by meaning (optional)
 1. GitHub → Actions variables: add `EMBEDDINGS` = `local`. Run the **Sync Google Drive**
