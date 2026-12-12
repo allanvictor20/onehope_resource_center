@@ -217,13 +217,15 @@ function _isServerId(id) {
 }
 
 // Asks the server who we are. Newer servers keep chat history so it follows
-// you between devices. (Drive is synced automatically every 15 minutes.)
+// you between devices, and tell administrators whether a manual sync can work.
 async function _loadProfile() {
   try {
     const res = await fetch(`${BACKEND_URL}/me`, { headers: _authHeaders() });
     if (!res.ok) return;
     const me = await res.json();
     if (me.email) _currentEmail = me.email;
+    const btn = document.getElementById('reindexBtn');
+    if (btn) btn.style.display = me.can_sync ? '' : 'none';
     if (me.history_on_server) {
       serverHistory = true;
       // A conversation started before we knew continues as a new saved one
@@ -281,6 +283,32 @@ async function refreshServerSidebar() {
     serverSessions = data.conversations || [];
     renderSidebar();
   } catch { /* keep what we have */ }
+}
+
+
+// ── SYNC FROM DRIVE (administrators) ─────────────────────────────────────────
+// The app already starts a sync by itself when Drive changes; this button is
+// for "check right now".
+async function triggerReindex() {
+  const btn = document.getElementById('reindexBtn');
+  const label = document.getElementById('reindexLabel');
+  btn.disabled = true;
+  label.textContent = 'Starting…';
+  try {
+    const res = await fetch(`${BACKEND_URL}/reindex`, { method: 'POST', headers: _authHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      label.textContent = res.status === 403 ? 'Admins only' : 'Could not start';
+      if (data.detail) console.warn('Sync:', data.detail);
+    } else if (data.status === 'already_running') {
+      label.textContent = 'Already syncing…';
+    } else {
+      label.textContent = 'Started — ready in ~1 min';
+    }
+  } catch {
+    label.textContent = 'Server offline?';
+  }
+  setTimeout(() => { btn.disabled = false; label.textContent = 'Sync from Drive'; }, 6000);
 }
 
 

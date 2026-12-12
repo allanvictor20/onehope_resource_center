@@ -638,6 +638,28 @@ textarea::placeholder { color: var(--text-light); }
   color: var(--orange);
 }
 
+/* ── SYNC FROM DRIVE (administrators) ──────────────────────────────────────── */
+.reindex-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--navy);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 8px 14px;
+  margin: 8px 0 2px;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.reindex-btn:hover:not(:disabled) { border-color: var(--orange); color: var(--orange); background: var(--orange-pale); }
+.reindex-btn:disabled { opacity: 0.6; cursor: default; }
+.reindex-btn svg { width: 14px; height: 14px; fill: currentColor; flex-shrink: 0; }
+
 /* ── STATUS PILL OFFLINE STATE ───────────────────────────────────────────────── */
 
 .status-pill.offline .dot {

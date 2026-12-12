@@ -41,7 +41,12 @@ def health_check(services: Services = Depends(get_services)):
 
 @router.get("/me")
 def me(user=Depends(verify_google_token), services: Services = Depends(get_services)):
-    return {"email": (user.get("email") or "").lower(), "is_admin": is_admin(user, services),
+    services.watch_drive()      # opening the app is a good moment to look for new Drive files
+    admin = is_admin(user, services)
+    s = services.settings
+    # The "Sync from Drive" button only shows when pressing it can work.
+    can_sync = admin and bool(s.sync_source) and (s.sync_mode == "inline" or s.github_dispatch_configured)
+    return {"email": (user.get("email") or "").lower(), "is_admin": admin, "can_sync": can_sync,
             "history_on_server": services.chats is not None}
 
 
