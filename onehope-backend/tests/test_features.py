@@ -234,8 +234,27 @@ def test_other_peoples_conversations_are_not_found(services, monkeypatch, fake_g
     c, h = client_for(services), {"Authorization": "Bearer t"}
     assert c.get(f"/conversations/{conv}", headers=h).status_code == 404
     assert c.delete(f"/conversations/{conv}", headers=h).status_code == 404
-    assert c.post("/chat", json={"message": "hello there friend", "conversation_id": conv},
-                  headers=h).status_code == 404
+    # Asking with someone else's id starts a new conversation of your own;
+    # theirs is left untouched.
+    body = c.post("/chat", json={"message": "hello there friend", "conversation_id": conv}, headers=h).json()
+    assert body["answer"] and body["conversation_id"] not in (None, conv)
+    assert services.chats.get("ann@onehope.net", conv)["messages"] == []
+    assert services.chats.get("bob@onehope.net", body["conversation_id"]) is not None
+
+
+def test_an_unknown_conversation_id_starts_a_new_conversation(client, fake_groq):
+    """A browser-only id (or a chat deleted elsewhere) must never block a question."""
+    history = [{"role": "user", "content": "What is 1for50?"}, {"role": "model", "content": "A mentoring approach."}]
+    for path in ("/chat", "/chat/stream"):
+        res = client.post(path, json={"message": "tell me more", "conversation_id": "chat_1765500000000",
+                                      "conversation_history": history})
+        assert res.status_code == 200, path
+    body = client.post("/chat", json={"message": "and the slides?", "conversation_id": "chat_17655",
+                                      "conversation_history": history}).json()
+    new_id = body["conversation_id"]
+    assert new_id and not new_id.startswith("chat_")
+    sent = fake_groq.calls[-1]
+    assert [m["content"] for m in sent[1:-1]] == ["What is 1for50?", "A mentoring approach."]   # browser history used
 
 
 def test_without_saved_history_chat_works_as_before(make_store):

@@ -201,10 +201,19 @@ function _loadCachedAuth() {
   }
 }
 
+// Resolves once we know whether the server keeps history (or gives up).
+let _profileReady = Promise.resolve();
+
 function showApp() {
   document.getElementById('mainApp').style.display = '';
   renderSidebar();
-  _loadProfile();
+  _profileReady = _loadProfile();
+}
+
+// A browser-only conversation (local history) has an id like "chat_1765…";
+// the server only knows its own ids.
+function _isServerId(id) {
+  return Boolean(id) && !String(id).startsWith('chat_');
 }
 
 // Asks the server who we are: administrators see the sync button, and newer
@@ -220,6 +229,9 @@ async function _loadProfile() {
     if (me.email) _currentEmail = me.email;
     if (me.history_on_server) {
       serverHistory = true;
+      // A conversation started before we knew continues as a new saved one
+      // (with what's on screen as its history) instead of a browser-only id.
+      if (currentChatId && !_isServerId(currentChatId)) currentChatId = null;
       await _importLocalChats();
       await refreshServerSidebar();
     }
@@ -716,7 +728,14 @@ async function _streamChat(body, handlers) {
   } catch {
     return { fallback: true };
   }
-  if (res.status === 404 || res.status === 405) return { fallback: true };
+  if (res.status === 404 || res.status === 405) {
+    // Only an older server WITHOUT this endpoint means "use /chat instead";
+    // FastAPI then says exactly "Not Found" / "Method Not Allowed". Any other
+    // 404 is a real answer from this endpoint and is shown as an error.
+    const data = await res.json().catch(() => ({}));
+    if (data.detail === 'Not Found' || data.detail === 'Method Not Allowed') return { fallback: true };
+    return { response: res, data };
+  }
   const type = res.headers.get('content-type') || '';
   if (!res.ok || !type.includes('text/event-stream') || !res.body) {
     const data = await res.json().catch(() => ({}));
@@ -774,6 +793,12 @@ async function sendMessage(retryText) {
   const userText = (isRetry ? retryText : input.value).trim();
   if (!userText) return;
 
+  // Don't send the first question before we know whether the server keeps
+  // history — otherwise it gets a browser-only id (waits at most 4 seconds).
+  isLoading = true;
+  await Promise.race([_profileReady, new Promise(r => setTimeout(r, 4000))]);
+  isLoading = false;
+
   if (!currentChatTitle) {
     currentChatTitle = userText.substring(0, 40) + (userText.length > 40 ? '…' : '');
     document.getElementById('topbarTitle').textContent = currentChatTitle;
@@ -795,7 +820,7 @@ async function sendMessage(retryText) {
   addTypingIndicator();
 
   const body = { message: userText, conversation_history: conversationHistory };
-  if (serverHistory) body.conversation_id = currentChatId || 'new';
+  if (serverHistory) body.conversation_id = _isServerId(currentChatId) ? currentChatId : 'new';
 
   let liveEl = null;     // the answer bubble while it streams in
   let liveText = '';
@@ -862,6 +887,12 @@ function _finishAnswer(userText, data, liveEl) {
     appendAiBubble(replyText, sources, suggestions, needsClarification, data.message_id, null);
   }
 
+  // Keep the on-screen history either way, so the context carries on even if
+  // the server ever has to start a fresh conversation.
+  conversationHistory.push({ role: 'user', content: userText });
+  conversationHistory.push({ role: 'model', content: replyText });
+  if (conversationHistory.length > 20) conversationHistory = conversationHistory.slice(-20);
+
   if (serverHistory && data.conversation_id) {
     const isNew = currentChatId !== data.conversation_id;
     currentChatId = data.conversation_id;
@@ -869,9 +900,6 @@ function _finishAnswer(userText, data, liveEl) {
     return;
   }
 
-  conversationHistory.push({ role: 'user', content: userText });
-  conversationHistory.push({ role: 'model', content: replyText });
-  if (conversationHistory.length > 20) conversationHistory = conversationHistory.slice(-20);
   _pendingMessages.push({ role: 'ai', content: replyText, sources });
   saveCurrentChat();
   renderSidebar();

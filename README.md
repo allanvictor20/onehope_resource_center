@@ -3,7 +3,7 @@
 AI-powered resource assistant for OneHope Uganda. Staff ask questions in a chat; the
 assistant answers from the documents in the OneHope Google Drive folder and links to them.
 
-Built with FastAPI (Python), Google Drive, Postgres, and AI models hosted by Groq.
+Built with FastAPI (Python), Google Drive, Postgres, and AI models hosted by Groq (GPT-OSS 120B by default).
 
 **Adding a resource = putting the file in the OneHope Drive folder.** Within about ten
 to fifteen minutes the assistant can answer questions from it. Edits and deletions are
@@ -182,7 +182,7 @@ sign in. Let staff know that questions are stored so answers can be improved; se
 | `MAX_FILE_MB` | optional | Skip files larger than this (default 60) |
 | `RATE_LIMIT_PER_MINUTE` | optional | Messages per user per minute (default 10, `0` disables) |
 | `GROQ_MODELS` | optional | Comma-separated model fallback order |
-| `QUERY_REWRITE_MODEL` | optional | Small model that turns short follow-ups into full questions (default `llama-3.1-8b-instant`; empty turns it off) |
+| `QUERY_REWRITE_MODEL` | optional | Small model that turns short follow-ups into full questions (default `openai/gpt-oss-20b`; empty turns it off) |
 | `AUTH_DISABLED` | local dev only | `true` skips sign-in entirely |
 
 ---
