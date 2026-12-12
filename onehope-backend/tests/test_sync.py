@@ -382,3 +382,22 @@ def test_database_url_normalisation():
     assert n("postgres://u:p@h/db").startswith("postgresql+psycopg://")
     assert n("postgresql://u:p@h/db?sslmode=require") == "postgresql+psycopg://u:p@h/db?sslmode=require"
     assert n("").startswith("sqlite:///")
+
+
+def test_raising_the_size_limit_reads_files_skipped_before(store, drive, monkeypatch):
+    """A 98 MB slide deck skipped at the old limit is read once the limit is raised,
+    without anyone having to edit the file."""
+    monkeypatch.setattr(drive_sync, "MAX_FILE_MB", 1)
+    drive.add("deck", "Stewarding AI ET Slides.pdf", size=5 * 1024 * 1024, text=LONG)
+    drive.add("doc", "Manual.pdf", text=LONG)
+    sync(store, drive)
+    assert store.snapshot()["deck"]["status"] == TOO_LARGE
+
+    drive.extract_calls.clear()
+    sync(store, drive)                                   # same limit: still skipped, nothing re-read
+    assert drive.extract_calls == []
+
+    monkeypatch.setattr(drive_sync, "MAX_FILE_MB", 10)
+    result = sync(store, drive)
+    assert store.snapshot()["deck"]["status"] == INDEXED
+    assert drive.extract_calls == ["deck"] and result.updated == 1

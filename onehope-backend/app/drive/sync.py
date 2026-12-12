@@ -205,6 +205,12 @@ def _needs_processing(record: dict, stored: Optional[dict], full: bool) -> bool:
         return True
     if stored["modified_time"] != record["modified_time"]:
         return True
+    if stored["status"] == TOO_LARGE and not stored.get("error"):
+        # Skipped for size earlier; read it now if the limit has been raised
+        # (MAX_FILE_MB). Files marked after crashing a run carry an error and
+        # stay skipped until they are edited.
+        size = record.get("size_bytes")
+        return bool(size) and size <= MAX_FILE_MB * 1024 * 1024
     if stored["status"] == ERROR:
         synced = stored.get("synced_at")
         if synced is not None and synced.tzinfo is None:

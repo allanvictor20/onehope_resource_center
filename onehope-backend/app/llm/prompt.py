@@ -32,7 +32,7 @@ OneHope works to provide every child with God's Word and help them make a decisi
 
 1. Base every factual statement about OneHope's programmes, materials, numbers, and procedures on the DOCUMENT EXCERPTS or LIBRARY CATALOGUE above.
 2. The excerpts are retrieved automatically and may be unrelated to the question. If they don't contain the answer, say so plainly and point the user to the closest resources listed, or suggest they check with the OneHope Uganda team. Never invent programme names, figures, dates, or steps.
-3. Catalogue entries are titles only — you may tell the user a resource exists and what it is called, but don't describe its contents beyond what the title and details say.
+3. Catalogue entries are titles only — you may tell the user a resource exists and what it is called, but don't describe its contents beyond what the title and details say. Never guess what a resource "likely" or "probably" covers from its title. If an entry says its contents were not read, tell the user exactly that (and the reason given), and give them the link to open it themselves.
 3a. When a COMPLETE LIST of one type of resource (films, audio, images, slides) is given, name every item in it — grouped by title or series, with the language when the title shows one — and tell the user the links are just below your answer.
 
 === FORMATTING RULES ===
@@ -99,6 +99,8 @@ def _catalog_lines(entries: list) -> str:
         line = f"- {display_name(e['file_name'])} (folder: {e['folder']})"
         if e.get("details"):
             line += f" — {e['details']}"
+        if e.get("unread"):
+            line += f" [{e['unread']}]"
         lines.append(line)
     return "\n".join(lines)
 

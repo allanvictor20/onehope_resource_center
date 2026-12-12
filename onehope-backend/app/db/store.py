@@ -95,7 +95,7 @@ class DocStore:
 
     # ── documents ─────────────────────────────────────────────────────────────
 
-    _SNAPSHOT_KEYS = ("file_id", "name", "folder", "drive_url", "modified_time", "status", "synced_at")
+    _SNAPSHOT_KEYS = ("file_id", "name", "folder", "drive_url", "modified_time", "status", "synced_at", "error")
 
     def snapshot(self) -> dict:
         """file_id → metadata (no text) for every stored file; used to diff against Drive."""

@@ -5,7 +5,7 @@
 # SECRETS (the same values the Render server has):
 #   DATABASE_URL, GOOGLE_SERVICE_ACCOUNT_JSON, DRIVE_FOLDER_ID
 #   (optional) SHEET_CSV_URL
-# Optional VARIABLES: EMBEDDINGS = local (search by meaning), MAX_FILE_MB.
+# Optional VARIABLES: EMBEDDINGS = local (search by meaning), MAX_FILE_MB (default 250 here).
 # Then set SYNC_MODE=external on Render too, so the server stops syncing itself.
 #
 # Every run lists Drive and compares it with the previous run. If nothing
@@ -45,7 +45,9 @@ jobs:
       DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
       SHEET_CSV_URL: ${{ secrets.SHEET_CSV_URL }}
       EMBEDDINGS: ${{ vars.EMBEDDINGS }}
-      MAX_FILE_MB: ${{ vars.MAX_FILE_MB }}
+      # GitHub's machines have plenty of memory, unlike the 512 MB web server
+      # the 60 MB default was chosen for; override with the MAX_FILE_MB variable.
+      MAX_FILE_MB: ${{ vars.MAX_FILE_MB || '250' }}
       SYNC_STATE_FILE: ${{ github.workspace }}/.sync-state/state.json
     steps:
       - uses: actions/checkout@v7
