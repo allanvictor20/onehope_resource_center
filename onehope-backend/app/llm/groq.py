@@ -121,11 +121,17 @@ class LLM:
         recent = history[-4:]
         convo = "\n".join(f"{'User' if t['role'] == 'user' else 'Assistant'}: {t['content'][:500]}"
                           for t in recent)
+        extra = {}
+        if model.startswith("openai/gpt-oss"):
+            # A reasoning model: keep its thinking short, and leave room for it
+            # in max_tokens so the rewritten question still fits.
+            extra["reasoning_effort"] = "low"
         try:
             response = self.client().chat.completions.create(
-                model=model, max_tokens=60, temperature=0, timeout=10,
+                model=model, max_tokens=400, temperature=0, timeout=10,
                 messages=[{"role": "system", "content": REWRITE_PROMPT},
-                          {"role": "user", "content": f"Conversation:\n{convo}\n\nLatest message: {message}"}])
+                          {"role": "user", "content": f"Conversation:\n{convo}\n\nLatest message: {message}"}],
+                **extra)
             query = (response.choices[0].message.content or "").strip()
         except Exception as e:
             logger.warning(f"Follow-up rewrite failed, using the simple fallback: {e}")

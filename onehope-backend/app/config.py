@@ -19,11 +19,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
+# Groq shut down the Llama 3.3 and 3.1 models; these are its recommended
+# replacements. The first that answers is used. Override with GROQ_MODELS=a,b,c
 DEFAULT_GROQ_MODELS = (
-    "llama-3.3-70b-versatile",
     "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
-    "llama-3.1-8b-instant",
+    "qwen/qwen3.8-27b",
 )
 
 
@@ -47,7 +48,7 @@ class Settings(BaseSettings):
     temperature: float = 0.3
     # Small, fast model used to turn short follow-ups ("tell me more") into
     # full questions before searching. Empty string turns rewriting off.
-    query_rewrite_model: str = "llama-3.1-8b-instant"
+    query_rewrite_model: str = "openai/gpt-oss-20b"
 
     # ── Google sign-in ───────────────────────────────────────────────────────
     google_client_id: str = ""

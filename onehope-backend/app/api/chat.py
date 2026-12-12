@@ -71,11 +71,15 @@ def _start(req: ChatRequest, user: dict, services: Services):
     services.check_for_library_changes()
 
     conv_id = req.conversation_id if services.chats is not None else None
-    if conv_id and conv_id != "new":
-        if not services.chats.owns(email, conv_id):
-            raise HTTPException(status_code=404, detail="Conversation not found.")
+    if conv_id and conv_id != "new" and services.chats.owns(email, conv_id):
         history = services.chats.history(email, conv_id, MAX_HISTORY_TURNS)
     else:
+        if conv_id and conv_id != "new":
+            # An id this user doesn't have (an old tab, a chat deleted on
+            # another device, a browser-only id): never refuse the question
+            # and never touch someone else's conversation — start a new one.
+            logger.info("Unknown conversation id; starting a new conversation")
+            conv_id = "new"
         history = [t.model_dump() for t in req.conversation_history]
 
     turn = prepare_turn(message, history, services.library, services.llm)
