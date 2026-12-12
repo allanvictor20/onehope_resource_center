@@ -83,7 +83,7 @@ def test_meaning_results_are_merged_with_keyword_results(make_store):
     class FakeVectors:
         ready = True
 
-        def search(self, vector, limit):
+        def search(self, vector, limit, file_id=None):
             return [youth]
 
     class FakeEmbedder:
@@ -95,7 +95,7 @@ def test_meaning_results_are_merged_with_keyword_results(make_store):
     assert names == ["Youth Mentorship.pdf"]            # no shared words, found by meaning
 
     class BrokenVectors(FakeVectors):
-        def search(self, vector, limit):
+        def search(self, vector, limit, file_id=None):
             raise RuntimeError("pgvector unavailable")
 
     pg.vectors = BrokenVectors()

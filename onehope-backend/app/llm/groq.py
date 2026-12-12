@@ -28,6 +28,19 @@ REWRITE_PROMPT = (
 )
 
 
+# The answer and the model's hidden "thinking" share this allowance (in tokens,
+# roughly ¾ of a word each), so it is generous enough for a long walk-through.
+ANSWER_MAX_TOKENS = 3000
+
+
+def _reasoning_options(model: str) -> dict:
+    """GPT-OSS models think before answering, and that thinking counts against
+    max_tokens. "low" keeps it short, so long answers aren't cut off and fewer
+    of Groq's free per-minute tokens are used."""
+    if model.startswith("openai/gpt-oss"):
+        return {"reasoning_effort": "low"}
+    return {}
+
 class LLM:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -47,14 +60,14 @@ class LLM:
 
     # ── one complete answer (JSON) ────────────────────────────────────────────
 
-    def complete(self, messages: list, max_tokens: int = 1500) -> str:
+    def complete(self, messages: list, max_tokens: int = ANSWER_MAX_TOKENS) -> str:
         client = self.client()
         last_error = None
         for model in self.models:
             # Ask for JSON mode first; if a model rejects it, retry once without.
             for json_mode in (True, False):
                 kwargs = dict(model=model, messages=messages, max_tokens=max_tokens,
-                              temperature=self.settings.temperature)
+                              temperature=self.settings.temperature, **_reasoning_options(model))
                 if json_mode:
                     kwargs["response_format"] = {"type": "json_object"}
                 try:
@@ -77,7 +90,7 @@ class LLM:
 
     # ── streamed answer (plain text) ──────────────────────────────────────────
 
-    def stream(self, messages: list, max_tokens: int = 1500) -> Iterator[str]:
+    def stream(self, messages: list, max_tokens: int = ANSWER_MAX_TOKENS) -> Iterator[str]:
         """Yields pieces of the answer. If a model fails before producing any
         text, the next model is tried; once text has been sent, a failure is
         raised so the caller can tell the user the answer was cut short."""
@@ -88,7 +101,7 @@ class LLM:
             try:
                 stream = client.chat.completions.create(
                     model=model, messages=messages, max_tokens=max_tokens,
-                    temperature=self.settings.temperature, stream=True)
+                    temperature=self.settings.temperature, stream=True, **_reasoning_options(model))
                 for chunk in stream:
                     if not chunk.choices:
                         continue
@@ -121,11 +134,7 @@ class LLM:
         recent = history[-4:]
         convo = "\n".join(f"{'User' if t['role'] == 'user' else 'Assistant'}: {t['content'][:500]}"
                           for t in recent)
-        extra = {}
-        if model.startswith("openai/gpt-oss"):
-            # A reasoning model: keep its thinking short, and leave room for it
-            # in max_tokens so the rewritten question still fits.
-            extra["reasoning_effort"] = "low"
+        extra = _reasoning_options(model)
         try:
             response = self.client().chat.completions.create(
                 model=model, max_tokens=400, temperature=0, timeout=10,

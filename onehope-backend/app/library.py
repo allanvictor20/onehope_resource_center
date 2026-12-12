@@ -118,6 +118,11 @@ class Library:
             return self.index.search(query)
         return self.pg.search(query)
 
+    def document_passages(self, file_id: str, query: str, limit: int, overview: bool) -> list:
+        if self.mode == "memory":
+            return self.index.document_passages(file_id, query, limit, overview)
+        return self.pg.document_passages(file_id, query, limit, overview)
+
     @property
     def ready(self) -> bool:
         return self.index.ready if self.mode == "memory" else self.pg.ready

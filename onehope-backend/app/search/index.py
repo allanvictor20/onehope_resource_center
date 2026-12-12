@@ -272,6 +272,20 @@ class SearchIndex:
         weights = q_weights[np.searchsorted(q_feats, self.cols[hits])] * self.vals[hits]
         return np.bincount(rows, weights=weights, minlength=self.num_chunks).astype(np.float32)
 
+    def document_passages(self, file_id: str, query: str, limit: int, overview: bool) -> list:
+        """Up to `limit` passages from one file, in order (see app/search/focus.py)."""
+        docs = [d for d, url in enumerate(self.doc_urls) if file_id and file_id in (url or "")]
+        if not docs or not self.ready:
+            return []
+        idx = np.flatnonzero(np.isin(self.chunk_doc, docs))
+        if overview or len(idx) <= limit:
+            return [self.chunk(int(i)) for i in idx[:limit]]
+        scores = self.scores(query)[idx]
+        if not scores.any():
+            return [self.chunk(int(i)) for i in idx[:limit]]
+        best = set(idx[np.argsort(-scores, kind="stable")[:limit]].tolist())
+        return [self.chunk(int(i)) for i in idx if int(i) in best]
+
     def search(self, query: str, top_k: int = TOP_K_CHUNKS) -> list:
         if not self.ready or not query.strip():
             return []

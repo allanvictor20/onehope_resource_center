@@ -97,8 +97,9 @@ class VectorStore:
         with self.engine.connect() as conn:
             return int(conn.execute(text(f"SELECT count(*) FROM {TABLE}")).scalar_one())
 
-    def search(self, query_vector, limit: int = 40) -> list:
-        """Passages closest in meaning, best first."""
+    def search(self, query_vector, limit: int = 40, file_id: Optional[str] = None) -> list:
+        """Passages closest in meaning, best first (optionally from one file only)."""
+        only = "WHERE c.file_id = :f" if file_id else ""
         with self.engine.connect() as conn:
             rows = conn.execute(text(f"""
                 SELECT c.id AS chunk_id, c.text, c.location, d.name, d.drive_url, d.folder,
@@ -106,9 +107,10 @@ class VectorStore:
                 FROM {TABLE} e
                 JOIN chunks c ON c.id = e.chunk_id
                 JOIN documents d ON d.file_id = c.file_id
+                {only}
                 ORDER BY e.embedding <=> CAST(:q AS vector)
                 LIMIT :n
-            """), {"q": _vector_literal(query_vector), "n": limit}).all()
+            """), {"q": _vector_literal(query_vector), "n": limit, "f": file_id}).all()
         return [passage_dict(r) for r in rows]
 
 

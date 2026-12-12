@@ -107,14 +107,15 @@ class PostgresSearch:
                 groups.append(sorted(group))
         return groups[:MAX_QUERY_TERMS]
 
-    def keyword(self, query: str, limit: int = KEYWORD_CANDIDATES, alternatives: Optional[dict] = None) -> list:
+    def keyword(self, query: str, limit: int = KEYWORD_CANDIDATES, alternatives: Optional[dict] = None,
+                file_id: Optional[str] = None) -> list:
         if not query.strip() or not self.total_chunks:
             return []
         with self.engine.connect() as conn:
             groups = self._term_groups(conn, query, alternatives or {})
             if not groups:
                 return []
-            params, weights, parts, matchers = {"n": limit}, [], [], []
+            params, weights, parts, matchers = {"n": limit, "f": file_id}, [], [], []
             for i, group in enumerate(groups):
                 names = []
                 for j, lexeme in enumerate(group):
@@ -141,7 +142,7 @@ class PostgresSearch:
                 SELECT c.id AS chunk_id, c.text, c.location, d.name, d.drive_url, d.folder,
                        ({' + '.join(parts)}) AS score
                 FROM chunks c JOIN documents d ON d.file_id = c.file_id
-                WHERE c.tsv @@ ({' || '.join(matchers)})
+                WHERE c.tsv @@ ({' || '.join(matchers)}) {"AND c.file_id = :f" if file_id else ""}
                 ORDER BY score DESC, c.id
                 LIMIT :n
             """), params).all()
@@ -154,15 +155,36 @@ class PostgresSearch:
             out.append(item)
         return out
 
-    def meaning(self, query: str, limit: int = VECTOR_CANDIDATES) -> list:
+    def meaning(self, query: str, limit: int = VECTOR_CANDIDATES, file_id: Optional[str] = None) -> list:
         if not self.meaning_search_on:
             return []
         try:
-            return self.vectors.search(self.embedder.embed_query(query), limit)
+            return self.vectors.search(self.embedder.embed_query(query), limit, file_id=file_id)
         except Exception as e:
             # Never let meaning search break an answer; keyword results still stand.
             logger.error(f"Meaning search failed, using keyword results only: {e}")
             return []
+
+    def document_passages(self, file_id: str, query: str, limit: int, overview: bool) -> list:
+        """Up to `limit` passages from one file, in the file's order: its
+        opening passages for an overview, otherwise the best matches."""
+        with self.engine.connect() as conn:
+            rows = conn.execute(text("""
+                SELECT c.id AS chunk_id, c.text, c.location, d.name, d.drive_url, d.folder, 0.0 AS score
+                FROM chunks c JOIN documents d ON d.file_id = c.file_id
+                WHERE c.file_id = :f
+                ORDER BY c.ordinal, c.id
+            """), {"f": file_id}).all()
+        passages = [passage_dict(r) for r in rows]
+        if overview or len(passages) <= limit:
+            return passages[:limit]
+        keyword = self.keyword(query, limit=200, alternatives=self.corrector.alternatives(query), file_id=file_id)
+        meaning = self.meaning(query, limit=200, file_id=file_id)
+        ranked = reciprocal_rank_fusion(keyword, meaning) if meaning else keyword
+        chosen = {p["chunk_id"] for p in ranked[:limit]}
+        if not chosen:
+            return passages[:limit]
+        return [p for p in passages if p["chunk_id"] in chosen]
 
     def search(self, query: str, top_k: int = TOP_K_CHUNKS) -> list:
         if not query.strip():

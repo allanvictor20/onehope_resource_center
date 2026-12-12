@@ -34,6 +34,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 from googleapiclient.errors import HttpError
 
+from app.drive import legacy
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,14 @@ EXTRACTABLE_TYPES = {
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    # Older formats and plain text (see app/drive/legacy.py)
+    "application/vnd.ms-powerpoint": "ppt",
+    "application/msword": "doc",
+    "application/vnd.ms-excel": "xls",
+    "text/csv": "csv",
+    "text/plain": "txt",
 }
+_NEEDS_A_PROGRAM = {"doc", "xls"}        # read with antiword / catdoc when installed
 
 SKIP_TYPES = {"application/octet-stream"}
 
@@ -128,7 +136,10 @@ def is_media(mime_type: str) -> bool:
 
 
 def is_extractable(mime_type: str) -> bool:
-    return mime_type in EXTRACTABLE_TYPES
+    kind = EXTRACTABLE_TYPES.get(mime_type)
+    if kind is None:
+        return False
+    return kind not in _NEEDS_A_PROGRAM or kind in legacy.available_kinds()
 
 
 def extract_sections(file_id: str, mime_type: str, name: str, service) -> list:
@@ -162,8 +173,12 @@ def extract_text(file_id: str, mime_type: str, name: str, service) -> str:
 def extract_sections_from_path(path: str, kind: str) -> list:
     """Extracts sections from a local file. kind is pdf, pptx, docx or xlsx."""
     extractor = {"pdf": _pdf_sections, "pptx": _pptx_sections,
-                 "docx": _docx_sections, "xlsx": _xlsx_sections}[kind]
-    limit = MAX_CHARS_PER_SHEET if kind == "xlsx" else MAX_CHARS_PER_DOC
+                 "docx": _docx_sections, "xlsx": _xlsx_sections,
+                 "ppt": lambda p, _limit: legacy.ppt_sections(p),
+                 "doc": lambda p, _limit: legacy.doc_sections(p),
+                 "xls": lambda p, _limit: legacy.xls_sections(p),
+                 "csv": _plain_text_sections, "txt": _plain_text_sections}[kind]
+    limit = MAX_CHARS_PER_SHEET if kind in ("xlsx", "xls", "csv") else MAX_CHARS_PER_DOC
     return _clean_sections(extractor(path, limit), limit)
 
 
@@ -174,6 +189,12 @@ def extract_text_from_path(path: str, kind: str) -> str:
 
 def join_sections(sections: list) -> str:
     return "\n".join(text for _, text in sections)
+
+
+def _plain_text_sections(path: str, limit: int) -> list:
+    with open(path, "rb") as f:
+        raw = f.read(limit * 4)
+    return [(None, raw.decode("utf-8-sig", errors="replace"))]
 
 
 def _clean_sections(sections: list, limit: int) -> list:

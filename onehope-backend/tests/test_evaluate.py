@@ -50,7 +50,7 @@ def test_compare_runs_keyword_only_then_with_meaning(services, tmp_path, monkeyp
     class FakeVectors:
         ready = True
 
-        def search(self, vector, limit):
+        def search(self, vector, limit, file_id=None):
             return []
 
     pg.embedder, pg.vectors = FakeEmbedder(), FakeVectors()
