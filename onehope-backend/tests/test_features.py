@@ -509,3 +509,10 @@ def test_a_dropped_first_database_connection_is_retried(tmp_path, monkeypatch):
     s = store_module.DocStore(f"sqlite:///{tmp_path / 'r.db'}")
     assert len(calls) == 2 and s.counts() == {}
     s.engine.dispose()
+
+
+def test_the_ai_is_told_when_a_files_contents_were_not_read():
+    from app.llm.prompt import build_context_block
+    block = build_context_block("", [{"file_name": "Stewarding AI ET Slides.pdf", "folder": "Artificial Intelligence",
+                                      "details": "slides", "unread": "contents not read: the file is too large"}])
+    assert "[contents not read: the file is too large]" in block

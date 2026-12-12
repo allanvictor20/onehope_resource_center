@@ -36,6 +36,15 @@ SHEET_RETRY_SECONDS = 300
 VERSION_KEY = "library_version"
 
 
+
+# Shown to the AI next to a catalogue title, so it never guesses at contents
+# it was never given.
+UNREAD_REASONS = {
+    "too_large": "contents not read: the file is too large",
+    "empty": "contents not read: no selectable text (probably scanned or image-only pages)",
+    "error": "contents not read: the file could not be opened",
+}
+
 class Library:
     def __init__(self, store: DocStore, settings: Settings, vectors=None, embedder=None):
         self.store = store
@@ -142,7 +151,8 @@ class Library:
             kind = kind_of(d.get("mime_type"), d["name"])
             details = "; ".join(x for x in (kind, sheet.get("details", "")) if x)
             entries.append({"file_name": d["name"], "drive_url": d["drive_url"],
-                            "folder": d.get("folder") or "General", "details": details, "kind": kind})
+                            "folder": d.get("folder") or "General", "details": details, "kind": kind,
+                            "unread": UNREAD_REASONS.get(d.get("status"), "")})
             seen.add(d["file_id"])
         # Sheet rows pointing outside the synced folder still show up by title.
         for fid, entry in sheet_by_id.items():
