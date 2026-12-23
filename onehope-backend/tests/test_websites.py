@@ -171,3 +171,9 @@ def test_figures_keep_their_labels_even_when_the_label_is_on_every_page():
     text = next(p.text for p in fake.reader().read().pages if p.url.endswith("/a"))
     assert "1,479\nleaders trained" in text
     assert "Follow our journey" not in text and "U g a n d a" not in text
+
+
+def test_a_topic_question_is_not_taken_as_naming_a_website_document():
+    from app.search.focus import named_document
+    entry = {"file_name": "Affect Destiny Uganda website (read 23 Dec 2026)", "folder": WEB_FOLDER, "kind": "Google Doc"}
+    assert named_document("How many young people has Affect Destiny reached in Uganda?", [entry]) is None
