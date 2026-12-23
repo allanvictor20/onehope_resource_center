@@ -25,7 +25,7 @@ from app.llm.prompt import SYSTEM_PROMPT, STREAM_SYSTEM_PROMPT, build_context_bl
 from app.search.context import build_context
 from app.search.focus import FOCUS_CONTEXT_CHARS, FOCUS_PASSAGES, is_overview, named_document
 from app.search.ranking import TOP_K_CHUNKS
-from app.search.websites import prefers_websites, websites_first
+from app.search.websites import choose_pages, prefers_websites, websites_first
 from app.drive.reader import extract_file_id
 
 logger = logging.getLogger(__name__)
@@ -106,7 +106,8 @@ def prepare_turn(message: str, history: list, library, llm=None) -> Turn:
     else:
         results = library.search(search_query)
         if library.has_websites and prefers_websites(search_query):
-            results = websites_first(library.search(search_query, websites=True), results, TOP_K_CHUNKS)
+            pages = choose_pages(search_query, library.search(search_query, websites=True))
+            results = websites_first(pages, results, TOP_K_CHUNKS)
             logger.info("Question about something that changes — website information first")
         doc_context, used_chunks = build_context(results)
 

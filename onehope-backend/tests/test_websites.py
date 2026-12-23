@@ -177,3 +177,14 @@ def test_a_topic_question_is_not_taken_as_naming_a_website_document():
     from app.search.focus import named_document
     entry = {"file_name": "Affect Destiny Uganda website (read 23 Dec 2026)", "folder": WEB_FOLDER, "kind": "Google Doc"}
     assert named_document("How many young people has Affect Destiny reached in Uganda?", [entry]) is None
+
+
+def test_a_page_the_question_names_comes_first():
+    from app.search.websites import choose_pages
+    p = lambda i, page: {"chunk_id": i, "file_name": "Site website", "location": page}
+    web = [p(1, "Eastern Africa"), p(2, "Eastern Africa"), p(3, "About"), p(4, "Uganda"), p(5, "South Africa")]
+    assert [x["chunk_id"] for x in choose_pages("How many reached in Uganda?", web)] == [4, 1, 3, 5]
+    assert choose_pages("Who leads the work in South Africa?", web)[0]["chunk_id"] == 5
+    web.append({"chunk_id": 6, "file_name": "Site website", "location": "Home page"})
+    assert choose_pages("How many has Site reached?", web)[0]["chunk_id"] == 6
+    assert choose_pages("How many has Site reached in Uganda?", web)[0]["chunk_id"] == 4

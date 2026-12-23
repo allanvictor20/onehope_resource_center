@@ -196,8 +196,9 @@ class PostgresSearch:
         if not query.strip():
             return []
         t0 = time.time()
-        keyword = self.keyword(query, alternatives=self.corrector.alternatives(query), websites=websites)
-        meaning = self.meaning(query, websites=websites)
+        keyword = self.keyword(query, limit=max(KEYWORD_CANDIDATES, top_k),
+                               alternatives=self.corrector.alternatives(query), websites=websites)
+        meaning = self.meaning(query, limit=max(VECTOR_CANDIDATES, top_k), websites=websites)
         ranked = reciprocal_rank_fusion(keyword, meaning) if meaning else keyword
         results = select_results(ranked, top_k, per_document=top_k if websites else MAX_CHUNKS_PER_DOC)
         logger.info(f"Search: {len(keyword)} keyword + {len(meaning)} meaning candidates → "
