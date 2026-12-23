@@ -1,0 +1,31 @@
+# Shows what the assistant would read from each website in websites.txt.
+# Stores nothing and needs no secrets. Runs on pull requests that change the
+# website list or reader, or by hand from the Actions tab.
+name: Preview websites
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "onehope-backend/websites.txt"
+      - "onehope-backend/app/web/**"
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: onehope-backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: onehope-backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - run: python -m app.web.preview

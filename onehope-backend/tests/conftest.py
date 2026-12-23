@@ -77,7 +77,7 @@ def make_settings(**overrides) -> Settings:
         allowed_domain="", admin_emails_raw="", groq_api_key="test-key", database_url="",
         sync_mode="inline", store_conversations=True, sync_github_token="", sync_github_repo="",
         sync_github_workflow="sync.yml", sync_github_ref="main",
-        sync_state_file="",
+        sync_state_file="", websites_file="",
     )
     values.update(overrides)
     return Settings(**values)

@@ -27,6 +27,7 @@ from typing import Callable, Optional
 from app.config import Settings
 from app.drive.sync import list_configured, listing_fingerprint
 from app.sync.dispatch import start_workflow
+from app.web.common import is_web_id
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ def pending_changes(remote: list, known: list) -> dict:
     """What a sync would do: files in Drive the library doesn't have yet,
     files the library has that are gone from Drive, edited files and
     renamed or moved ones."""
+    known = [k for k in known if not is_web_id(k["file_id"])]     # website pages aren't in Drive
     known_by_id = {k["file_id"]: k for k in known}
     remote_ids = {r["file_id"] for r in remote}
     new = [r["name"] for r in remote if r["file_id"] not in known_by_id]

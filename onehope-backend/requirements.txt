@@ -10,6 +10,7 @@ apscheduler==3.11.3
 pypdfium2==5.14.0
 openpyxl==3.1.5
 olefile==0.47
+beautifulsoup4==4.15.0
 SQLAlchemy==2.1.4
 alembic==1.20.1
 psycopg[binary]==3.3.6

@@ -1,0 +1,10 @@
+# Websites the assistant reads, one per line:   address | name shown to people
+#
+# To add or remove a website, edit this file on GitHub (pencil button) and save.
+# The next sync reads the new site; a removed site's pages leave the library.
+# Only public pages work: anything behind a login can't be read.
+# Lines starting with # are ignored.
+
+https://onehope.net/ | OneHope website
+https://affectdestiny.net/ | Affect Destiny website
+https://affect-destiny-ug.lovable.app/ | Affect Destiny Uganda website

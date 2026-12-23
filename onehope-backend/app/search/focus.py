@@ -87,8 +87,8 @@ def named_document(query: str, entries: list) -> Optional[dict]:
     asked = set(_words(query))
     candidates = []
     for e in entries:
-        if e.get("unread") or e.get("kind") in ("video", "audio", "image"):
-            continue        # nothing to read in it
+        if e.get("web") or e.get("unread") or e.get("kind") in ("video", "audio", "image"):
+            continue        # nothing to read in it, or a web page ("Kenya" is a topic)
         best_fit = None
         for words in _title_variants(e.get("file_name", "")):
             if len(words) < 2:

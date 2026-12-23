@@ -36,6 +36,7 @@ from app.drive.reader import (
     _retry_call, extract_file_id, extract_sections, get_drive_service, is_extractable, is_media,
 )
 from app.memutil import release_memory
+from app.web.common import is_web_id
 
 logger = logging.getLogger(__name__)
 
@@ -252,7 +253,9 @@ def run_sync(store: DocStore, service, list_files: Callable[[], list], source: s
 
     remote = list_files()
     result.total_files = len(remote)
-    stored = store.snapshot()
+    # Website pages share the table but are looked after by app/web/sync.py;
+    # without this they would look like files deleted from Drive.
+    stored = {fid: d for fid, d in store.snapshot().items() if not is_web_id(fid)}
 
     # Safety: an empty listing almost always means the folder was unshared
     # or the ID is wrong — never wipe the library because of that.

@@ -24,7 +24,10 @@ from app.core.text import display_name, doc_key
 from app.llm.prompt import SYSTEM_PROMPT, STREAM_SYSTEM_PROMPT, build_context_block
 from app.search.context import build_context
 from app.search.focus import FOCUS_CONTEXT_CHARS, FOCUS_PASSAGES, is_overview, named_document
+from app.search.ranking import TOP_K_CHUNKS
+from app.search.websites import prefers_websites, websites_first
 from app.drive.reader import extract_file_id
+from app.web.common import read_on
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +86,14 @@ def search_query_for(message: str, history: list, llm) -> str:
     return f"{prev_user} {message}".strip()
 
 
+def _with_date(passage: dict, checked: dict) -> dict:
+    """A website passage says when the site was last read: "read 23 Dec 2026"."""
+    when = read_on(checked, passage.get("folder"))
+    if not when:
+        return passage
+    return {**passage, "location": ", ".join(x for x in (passage.get("location"), when) if x)}
+
+
 def prepare_turn(message: str, history: list, library, llm=None) -> Turn:
     search_query = search_query_for(message, history, llm)
     catalog = library.get_catalog()
@@ -103,6 +114,10 @@ def prepare_turn(message: str, history: list, library, llm=None) -> Turn:
         doc_context, used_chunks = build_context(results, max_chars=FOCUS_CONTEXT_CHARS)
     else:
         results = library.search(search_query)
+        if library.has_websites and prefers_websites(search_query):
+            results = websites_first(library.search(search_query, websites=True), results, TOP_K_CHUNKS)
+            logger.info("Question about something that changes — websites first")
+        results = [_with_date(r, library.websites_checked) for r in results]
         doc_context, used_chunks = build_context(results)
 
     # "What films do we have?" — list that type of file directly, since the

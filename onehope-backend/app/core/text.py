@@ -59,6 +59,7 @@ def is_junk_file(name: str) -> bool:
 
 
 _EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]{2,5}$")
+_SITE_NAME_RE = re.compile(r"\s+\|\s+[^|]*\bwebsite$")
 
 
 def searchable_title(file_name: str) -> str:
@@ -69,6 +70,9 @@ def searchable_title(file_name: str) -> str:
     otherwise read "Distribution Form.pdf" as the words "distribution" and
     "form.pdf".) Only search uses this; people still see display_name()."""
     base = _EXTENSION_RE.sub("", display_name(file_name)).strip()
+    # "Uganda | Affect Destiny website" → "Uganda": otherwise every page of a
+    # site would count as having the site's name in its title.
+    base = _SITE_NAME_RE.sub("", base) or base
     split = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", base)                  # catalyzeExpression
     split = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", split)            # VDSApril → VDS April
     split = re.sub(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])", " ", split)  # April2025

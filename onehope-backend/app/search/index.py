@@ -34,6 +34,7 @@ import numpy as np
 from app.core.chunking import _chunk_ranges
 from app.core.text import doc_key, fix_mojibake, searchable_title
 from app.search.ranking import TOP_K_CHUNKS, select_results
+from app.web.common import is_web_id
 from app.search.tokens import STOP_WORDS, _TOKEN_RE, _strip_accents, tokenize
 
 MIN_SCORE = 0.03
@@ -140,6 +141,7 @@ class SearchIndex:
         self.doc_texts: list = []          # UTF-8 bytes, whitespace normalised
         self.doc_names: list = []
         self.doc_urls: list = []
+        self.doc_is_web: list = []
         self.doc_folders: list = []
         self.doc_keys: list = []
         self.corrector = TermCorrector()
@@ -184,6 +186,7 @@ class SearchIndex:
             self.doc_texts.append(encoded)
             self.doc_names.append(name)
             self.doc_urls.append(doc.get("drive_url", ""))
+            self.doc_is_web.append(is_web_id(doc.get("file_id")))
             self.doc_folders.append(fix_mojibake(doc.get("folder") or "General"))
             self.doc_keys.append(doc_key(name))
             del words, starts, spans, normalised
@@ -286,10 +289,12 @@ class SearchIndex:
         best = set(idx[np.argsort(-scores, kind="stable")[:limit]].tolist())
         return [self.chunk(int(i)) for i in idx if int(i) in best]
 
-    def search(self, query: str, top_k: int = TOP_K_CHUNKS) -> list:
+    def search(self, query: str, top_k: int = TOP_K_CHUNKS, websites: bool = False) -> list:
         if not self.ready or not query.strip():
             return []
         scores = self.scores(query)
+        if websites:
+            scores = scores * np.array(self.doc_is_web, dtype=np.float32)[self.chunk_doc]
         candidates = np.flatnonzero(scores >= MIN_SCORE)
         candidates = candidates[np.argsort(-scores[candidates], kind="stable")]
         return select_results((self.chunk(i, float(scores[i])) for i in candidates), top_k)
