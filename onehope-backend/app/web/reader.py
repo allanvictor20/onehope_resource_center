@@ -51,7 +51,7 @@ _SKIP_EXTENSIONS = re.compile(
 # Legal, shop, account and listing pages, and translations of the English pages.
 _SKIP_PATHS = re.compile(
     r"/(privacy[^/]*|terms[^/]*|cookie[^/]*|cart|checkout|my-account|account|login|user|admin|wp-json|wp-admin|"
-    r"wp-login[^/]*|feed|tag|category|author|search|donate|newsletter[^/]*|thank-?you[^/]*|cdn-cgi|"
+    r"wp-login[^/]*|feed|tag|category|author|search|store|shop|donate|newsletter[^/]*|(we-?)?thank-?you[^/]*|cdn-cgi|"
     r"fr|es|pt|sw|ar|de)(/|$)", re.I)
 
 
@@ -85,6 +85,10 @@ class Response:
     url: str
     content_type: str
     body: bytes
+
+
+# Tax returns: hundreds of pages of accounting terms that would swamp the search.
+_SKIP_PDFS = re.compile(r"form[^/]*990|990[^/]*form|\b990\b", re.I)
 
 
 def fetch(url: str) -> Response:
@@ -121,7 +125,8 @@ def _is_pdf(url: str) -> bool:
 def _wanted(url: str, site: Site) -> bool:
     path = urlsplit(url).path
     return bool(url) and host_of(url) == site.host and (
-        _is_pdf(url) or not (_SKIP_EXTENSIONS.search(path) or _SKIP_PATHS.search(path)))
+        (_is_pdf(url) and not _SKIP_PDFS.search(path)) or not (
+            _is_pdf(url) or _SKIP_EXTENSIONS.search(path) or _SKIP_PATHS.search(path)))
 
 
 def _lines(text: str) -> list:
@@ -156,6 +161,22 @@ def parse_html(body: bytes) -> tuple:
         if not lines or lines[-1] != line:
             lines.append(line)
     return title, heading, lines, links
+
+
+_FIGURE = re.compile(r"^[^A-Za-z]{0,3}\d[\d.,\s]*[^A-Za-z]{0,3}[KMB]?\+?$")       # "552,632,940", "35+", "2.1M"
+_SPACED_OUT = re.compile(r"^(\S ){3,}\S$")                                      # "U g a n d a" (animated titles)
+
+
+def _without_repeated(lines: list, repeated: set) -> list:
+    """Drops menu text, but keeps a repeated line next to a figure: it is that
+    figure's label ("leaders trained"), and a number without one misleads."""
+    lines = [line for line in lines if not _SPACED_OUT.match(line)]
+    out = []
+    for i, line in enumerate(lines):
+        beside = lines[max(0, i - 1):i] + lines[i + 1:i + 2]
+        if line not in repeated or _FIGURE.match(line) or any(_FIGURE.match(b) for b in beside):
+            out.append(line)
+    return out
 
 
 def _short_title(title: str) -> str:
@@ -303,6 +324,11 @@ class SiteReader:
                     add(u)
 
         self._finish_html(raw, out)
+        # A PDF named like a page ("Fast Facts") goes by its file name instead.
+        page_titles = {p.title for p in out.pages if p.kind == "html"}
+        for p in out.pages:
+            if p.kind == "pdf" and p.title in page_titles:
+                p.title = _title(_name_from_file(p.url), self.site)
         kept = {p.file_id for p in out.pages}
         out.gone -= kept
         return out
@@ -321,11 +347,9 @@ class SiteReader:
             os.unlink(path)
         if len("".join(t for _, t in sections).strip()) < MIN_PAGE_CHARS:
             return None
-        stem = unquote(urlsplit(r.url).path.rsplit("/", 1)[-1])[:-4]
-        from_file = " ".join(re.sub(r"[-_]+", " ", stem).split())
         # "Download" and "Click here" say nothing; the file's own name does.
         name = link_text if len(link_text.split()) >= 2 and len(link_text) <= 90 \
-            and not re.search(r"\b(download|click|here|read more|learn more)\b", link_text, re.I) else from_file
+            and not re.search(r"\b(download|click|here|read more|learn more)\b", link_text, re.I) else _name_from_file(r.url)
         return Page(web_id(page_key(r.url)), clean_url(r.url), _title(name, self.site), "pdf", sections,
                     "h:" + hashlib.sha256(r.body).hexdigest()[:32], len(r.body))
 
@@ -334,6 +358,8 @@ class SiteReader:
         if len(raw) >= REPEATED_MIN_PAGES:
             counts = Counter(line for _, _, _, lines, _ in raw for line in set(lines))
             repeated = {line for line, n in counts.items() if n >= REPEATED_SHARE * len(raw)}
+        # Campaign pages are often copies of one another: keep the first.
+        texts: set = set()
         titles = Counter(_short_title(t) for _, t, _, _, _ in raw)
         for url, title, heading, lines, size in raw:
             file_id = web_id(page_key(url))
@@ -343,13 +369,21 @@ class SiteReader:
                 name = "Home page"
             elif not name or titles[name] > 1:      # the same title on every page
                 name = heading if 0 < len(heading) <= 90 else path.rsplit("/", 1)[-1].replace("-", " ").title()
-            text = "\n".join(line for line in lines if line not in repeated)
-            if len(text) < MIN_PAGE_CHARS:
+            text = "\n".join(_without_repeated(lines, repeated))
+            if len(text) < MIN_PAGE_CHARS or text in texts:
                 out.gone.add(file_id)
                 continue
+            texts.add(text)
             full = _title(name, self.site)
             version = "h:" + hashlib.sha256(f"{full}\n{text}".encode("utf-8")).hexdigest()[:32]
             out.pages.append(Page(file_id, url, full, "html", [(None, text)], version, size))
+
+
+def _name_from_file(url: str) -> str:
+    """".../Fast-Facts-2026-FINAL.pdf" → "Fast Facts 2026 FINAL"."""
+    stem = re.sub(r"\.pdf$", "", unquote(urlsplit(url).path.rsplit("/", 1)[-1]), flags=re.I)
+    name = " ".join(re.sub(r"[-_]+", " ", stem).split())
+    return name[:1].upper() + name[1:]
 
 
 def _title(name: str, site: Site) -> str:

@@ -4,6 +4,7 @@ Shows what the assistant would read from each website, storing nothing:
     python -m app.web.preview            (or: … preview https://example.org)
 """
 
+import json
 import logging
 import sys
 
@@ -13,6 +14,9 @@ from app.web.reader import SiteReader
 
 
 def main(argv: list) -> int:
+    if argv == ["--list"]:              # for the workflow: one job per site
+        print(json.dumps([s.url for s in load_sites(get_settings().websites_file)]))
+        return 0
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     sites = [Site(u, host_of(u)) for u in argv] or load_sites(get_settings().websites_file)
     bad = 0
@@ -23,7 +27,7 @@ def main(argv: list) -> int:
         bad += bool(read.error or not read.pages)
         for p in read.pages:
             print(f"  [{p.kind}] {len(p.text):>6} characters  {p.title}  {p.url}")
-            print(f"           {' / '.join(p.text.splitlines())[:260]}")
+            print(f"           {' / '.join(p.text.splitlines())[:700]}")
     return 1 if bad else 0
 
 

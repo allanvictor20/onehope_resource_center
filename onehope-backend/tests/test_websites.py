@@ -209,3 +209,26 @@ def test_answers_use_the_website_first_and_say_when_it_was_read(services):
 def test_site_name_does_not_count_as_a_page_title_word():
     assert searchable_title("Uganda | Affect Destiny website") == "Uganda"
     assert searchable_title("Plan | 2026.pdf") == "Plan | 2026"
+
+
+def test_clutter_is_left_out():
+    fake = FakeSite({"/": _html("Home", BODY + "Home.", '<a href="/give-a">A</a><a href="/give-b">B</a>'
+                                '<a href="/store/book">Book</a><a href="/files/2025-Form-990.pdf">Tax</a>'
+                                '<a href="/we-thank-you/">T</a>'),
+                     "/give-a": _html("Give", BODY + "Campaign."), "/give-b": _html("Give", BODY + "Campaign.")})
+    read = fake.reader().read()
+    assert [p.url for p in read.pages] == ["https://example.org/", "https://example.org/give-a"]
+    assert not {"/store/book", "/files/2025-Form-990.pdf", "/we-thank-you/"} & set(fake.asked)
+
+
+def test_figures_keep_their_labels_even_when_the_label_is_on_every_page():
+    names = ["a", "b", "c", "d", "e", "f"]
+    links = "".join(f'<a href="/{n}">{n}</a>' for n in names)
+
+    def page(n, i):
+        return (f"<title>{n}</title><body>{links}<main><h1>Page {n}</h1><p>U g a n d a</p><p>{BODY}{n}</p>"
+                f"<p>Follow our journey</p><p>Keep in touch</p><p>{i},479</p><p>leaders trained</p></main></body>")
+    fake = FakeSite({"/": page("home", 9), **{f"/{n}": page(n, i) for i, n in enumerate(names, 1)}})
+    text = next(p.text for p in fake.reader().read().pages if p.url.endswith("/a"))
+    assert "1,479\nleaders trained" in text
+    assert "Follow our journey" not in text and "U g a n d a" not in text
