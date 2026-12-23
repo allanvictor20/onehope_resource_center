@@ -27,6 +27,8 @@ from app.drive.sheet import fetch_sheet, sheet_to_catalog
 from app.memutil import release_memory, rss_mb
 from app.search.catalog import Catalog
 from app.search.index import SearchIndex
+from app.search.ranking import TOP_K_CHUNKS
+from app.search.websites import WEB_CANDIDATES
 from app.web.common import WEB_FOLDER
 from app.search.postgres import VOCABULARY_KEY, PostgresSearch
 
@@ -116,8 +118,8 @@ class Library:
 
     def search(self, query: str, websites: bool = False) -> list:
         if self.mode == "memory":
-            return self.index.search(query, websites=websites)
-        return self.pg.search(query, websites=websites)
+            return self.index.search(query, WEB_CANDIDATES if websites else TOP_K_CHUNKS, websites=websites)
+        return self.pg.search(query, WEB_CANDIDATES if websites else TOP_K_CHUNKS, websites=websites)
 
     @property
     def has_websites(self) -> bool:

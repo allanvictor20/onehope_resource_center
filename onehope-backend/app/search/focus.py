@@ -21,6 +21,7 @@ equally well. Generic title words (file types, months, years, "final",
 import re
 from typing import Optional
 
+from app.web.common import WEB_FOLDER
 from app.core.text import _EXTENSION_RE, display_name, doc_key, searchable_title
 
 FOCUS_PASSAGES = 8
@@ -87,6 +88,8 @@ def named_document(query: str, entries: list) -> Optional[dict]:
     asked = set(_words(query))
     candidates = []
     for e in entries:
+        if WEB_FOLDER in (e.get("folder") or ""):
+            continue        # "Affect Destiny … in Uganda" is a topic, not the document of that name
         if e.get("unread") or e.get("kind") in ("video", "audio", "image"):
             continue        # nothing to read in it
         best_fit = None

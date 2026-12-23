@@ -15,6 +15,7 @@ page can still win on merit.
 import re
 
 WEB_FIRST = 3
+WEB_CANDIDATES = 80
 
 _CHANGES = re.compile(
     r"\b(how many|number of|statistics?|stats|figures?|facts|reached|so far|current(ly)?|latest|recent(ly)?|"
@@ -40,6 +41,30 @@ def prefers_websites(query: str) -> bool:
     if _LIBRARY.search(query):
         return False
     return bool(_CHANGES.search(query) or _SIX.search(query))
+
+
+def _words(text: str) -> set:
+    return set(re.findall(r"\w+", (text or "").lower()))
+
+
+def choose_pages(query: str, web: list) -> list:
+    """The best passage of each page, with a page the question names ("Uganda",
+    "South Sudan", "Fast Facts") first, then the home page of a site it names."""
+    asked, best = _words(query), {}
+    for passage in web:
+        best.setdefault((passage["file_name"], passage.get("location")), passage)
+    def priority(passage: dict) -> int:
+        title = _words(passage.get("location"))
+        if title <= asked and title - {"about", "home", "page", "affect", "destiny"}:
+            return 2
+        # A question about the organisation itself ("How many has Affect
+        # Destiny reached?"): its home page has the totals and contacts.
+        site = _words(passage["file_name"].split(" website")[0])
+        if title == {"home", "page"} and (site <= asked or "uganda" in site & asked):
+            return 1
+        return 0
+
+    return sorted(best.values(), key=priority, reverse=True)    # stable: otherwise best first
 
 
 def websites_first(web: list, general: list, limit: int) -> list:
