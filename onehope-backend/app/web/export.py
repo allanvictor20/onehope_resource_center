@@ -38,7 +38,7 @@ def main(argv: list) -> int:
         print(json.dumps([s.host for s in sites]))
         return 0
     out = Path(argv[0] if argv else "website-documents")
-    only = argv[1:]
+    only = [a for a in argv[1:] if a != "--print"]
     out.mkdir(parents=True, exist_ok=True)
     today, bad = date.today(), 0
     for site in sites:
@@ -52,7 +52,10 @@ def main(argv: list) -> int:
             bad += 1
             continue
         path = out / f"{document_name(site.label, today)}.txt"
-        path.write_text(document_text(site.label, read.pages, today), encoding="utf-8")
+        text = document_text(site.label, read.pages, today)
+        path.write_text(text, encoding="utf-8")
+        if "--print" in argv:               # also readable in the workflow's log
+            print(f"<<<<< {path.name}\n{text}\n>>>>>", flush=True)
     return 1 if bad else 0
 
 
