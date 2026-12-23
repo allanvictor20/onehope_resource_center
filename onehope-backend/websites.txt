@@ -1,9 +1,7 @@
-# Websites the assistant reads, one per line:   address | name shown to people
-#
-# To add or remove a website, edit this file on GitHub (pencil button) and save.
-# The next sync reads the new site; a removed site's pages leave the library.
-# Only public pages work: anything behind a login can't be read.
-# Lines starting with # are ignored.
+# Websites used for the "Website Information" documents in Drive.
+# One per line:   address | name
+# After changing this list, run the "Read websites" workflow and put the new
+# documents in the Drive folder. Only public pages can be read.
 
 https://onehope.net/ | OneHope website
 https://affectdestiny.net/ | Affect Destiny website

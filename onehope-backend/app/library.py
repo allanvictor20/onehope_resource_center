@@ -13,7 +13,6 @@ process does the syncing (SYNC_MODE=external), refresh_if_changed() notices
 the new "library_version" the worker writes and reloads.
 """
 
-import json
 import logging
 import threading
 import time
@@ -28,8 +27,8 @@ from app.drive.sheet import fetch_sheet, sheet_to_catalog
 from app.memutil import release_memory, rss_mb
 from app.search.catalog import Catalog
 from app.search.index import SearchIndex
+from app.web.common import WEB_FOLDER
 from app.search.postgres import VOCABULARY_KEY, PostgresSearch
-from app.web.common import WEB_CHECKED_KEY, is_web_id
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +55,6 @@ class Library:
         self.pg = None if self.mode == "memory" else PostgresSearch(store.engine, vectors, embedder)
         self.catalog = Catalog([])
         self.doc_meta: list = []
-        self.websites_checked: dict = {}        # site name → when it was last read
         self.version: Optional[str] = None
         self._refresh_lock = threading.Lock()
         self._sheet_lock = threading.Lock()
@@ -69,10 +67,6 @@ class Library:
         with self._refresh_lock:
             t0 = time.time()
             self.version = self.store.get_state(VERSION_KEY)
-            try:
-                self.websites_checked = json.loads(self.store.get_state(WEB_CHECKED_KEY) or "{}")
-            except ValueError:
-                self.websites_checked = {}
             if self.mode == "memory":
                 meta = []
 
@@ -127,7 +121,7 @@ class Library:
 
     @property
     def has_websites(self) -> bool:
-        return bool(self.websites_checked)
+        return any(WEB_FOLDER in (d.get("folder") or "") for d in self.doc_meta)
 
     def document_passages(self, file_id: str, query: str, limit: int, overview: bool) -> list:
         if self.mode == "memory":
@@ -168,7 +162,6 @@ class Library:
             details = "; ".join(x for x in (kind, sheet.get("details", "")) if x)
             entries.append({"file_name": d["name"], "drive_url": d["drive_url"],
                             "folder": d.get("folder") or "General", "details": details, "kind": kind,
-                            "web": is_web_id(d["file_id"]),
                             "unread": UNREAD_REASONS.get(d.get("status"), "")})
             seen.add(d["file_id"])
         # Sheet rows pointing outside the synced folder still show up by title.

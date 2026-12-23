@@ -1,13 +1,13 @@
-# Shows what the assistant would read from each website in websites.txt.
-# Stores nothing and needs no secrets. Runs on pull requests that change the
-# website list or reader, or by hand from the Actions tab.
-name: Preview websites
+# Reads the websites in websites.txt and makes one document per website, to put
+# in the "Website Information" folder in Drive. Run it by hand from the Actions
+# tab when that information should be refreshed; download the documents from
+# the bottom of the run's page. It changes nothing in Drive or the database.
+name: Read websites
 
 on:
   workflow_dispatch:
   pull_request:
     paths:
-      - "onehope-backend/websites.txt"
       - "onehope-backend/app/web/**"
 
 permissions:
@@ -31,9 +31,9 @@ jobs:
           cache-dependency-path: onehope-backend/requirements.txt
       - run: pip install -r requirements.txt
       - id: list
-        run: echo "sites=$(python -m app.web.preview --list)" >> "$GITHUB_OUTPUT"
+        run: echo "sites=$(python -m app.web.export --list)" >> "$GITHUB_OUTPUT"
 
-  preview:
+  read:
     needs: list
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -49,6 +49,10 @@ jobs:
           cache: pip
           cache-dependency-path: onehope-backend/requirements.txt
       - run: pip install -r requirements.txt
-      - run: python -m app.web.preview "$SITE"
+      - run: python -m app.web.export website-documents "$SITE"
         env:
           SITE: ${{ matrix.site }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.site }}
+          path: onehope-backend/website-documents

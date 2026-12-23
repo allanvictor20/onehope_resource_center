@@ -133,11 +133,10 @@ Run the **Sync Google Drive** workflow once by hand (Actions tab → Run workflo
 check it succeeds. Then set `SYNC_MODE=external` on Render too. The workflow runs every
 15 minutes; runs where nothing changed finish in seconds without touching the database.
 
-**Websites:** the same job reads the public websites listed in `onehope-backend/websites.txt` about
-once a day (straight away when that file changes) and stores their pages next to the Drive files.
-Edit the file on GitHub to add or remove a site. Preview what a site gives with
-`python -m app.web.preview`, or the **Preview websites** workflow, which stores nothing. Websites are
-only read when `SYNC_MODE=external`.
+**Website information:** documents in the Drive folder **Website Information** (one per official
+website) are looked at first for things that change: figures, leaders, countries, contacts. Correct them
+in Drive like any file. To refresh them all, run the **Read websites** workflow and replace the documents
+with the ones it makes. The websites it reads are listed in `onehope-backend/websites.txt`.
 
 **Recommended — pick up new files within minutes:** GitHub often delays or skips scheduled
 runs, so let the server start the sync itself. Create a GitHub fine-grained token for this

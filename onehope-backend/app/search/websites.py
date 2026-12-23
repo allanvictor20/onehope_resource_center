@@ -1,7 +1,8 @@
 """
 app/search/websites.py
 ──────────────────────
-Which questions should look at the websites first.
+Which questions should look at the website information first (the documents in
+Drive's "Website Information" folder, copied from the official websites).
 
 Things that change — figures, leaders, where OneHope works, news, contact
 details, what an initiative is — are most up to date on the websites. How to

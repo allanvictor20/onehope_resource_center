@@ -12,11 +12,9 @@ Reads the public pages of one website.
     any line repeated on most of the site's pages are dropped.
   • PDFs linked from the pages are read too.
 
-See what it gets from every site, without storing anything:
-    python -m app.web.preview
+Used by app/web/export.py.
 """
 
-import hashlib
 import logging
 import os
 import re
@@ -31,7 +29,7 @@ from urllib.robotparser import RobotFileParser
 import requests
 from bs4 import BeautifulSoup
 
-from app.web.common import Site, host_of, web_id
+from app.web.common import Site, host_of
 
 logger = logging.getLogger(__name__)
 
@@ -57,13 +55,10 @@ _SKIP_PATHS = re.compile(
 
 @dataclass
 class Page:
-    file_id: str
     url: str
     title: str
     kind: str                       # "html" or "pdf"
     sections: list                  # [(label, text), …]
-    version: str = ""               # changes when the content does
-    size: Optional[int] = None
 
     @property
     def text(self) -> str:
@@ -74,7 +69,6 @@ class Page:
 class SiteRead:
     site: Site
     pages: list = field(default_factory=list)
-    gone: set = field(default_factory=set)       # ids of pages that no longer exist or hold no text
     failed: list = field(default_factory=list)   # addresses that couldn't be reached this time
     error: str = ""
 
@@ -87,8 +81,9 @@ class Response:
     body: bytes
 
 
-# Tax returns: hundreds of pages of accounting terms that would swamp the search.
-_SKIP_PDFS = re.compile(r"form[^/]*990|990[^/]*form|\b990\b", re.I)
+# Tax returns (hundreds of pages of accounting), funding proposals, and the
+# expression documents, which the Drive library already has.
+_SKIP_PDFS = re.compile(r"proposal|expression|form[^/]*990|990[^/]*form|\b990\b", re.I)
 
 
 def fetch(url: str) -> Response:
@@ -163,7 +158,7 @@ def parse_html(body: bytes) -> tuple:
     return title, heading, lines, links
 
 
-_FIGURE = re.compile(r"^[^A-Za-z]{0,3}\d[\d.,\s]*[^A-Za-z]{0,3}[KMB]?\+?$")       # "552,632,940", "35+", "2.1M"
+_FIGURE = re.compile(r"^[^A-Za-z\d]{0,3}\d.{0,20}$")       # "552,632,940", "35+", "≈ 49.6 million"
 _SPACED_OUT = re.compile(r"^(\S ){3,}\S$")                                      # "U g a n d a" (animated titles)
 
 
@@ -195,8 +190,16 @@ class SiteReader:
         self.sitemaps: list = []
 
     def _get(self, url: str) -> Response:
-        self._sleep(self.delay)
-        return self._fetch(url)
+        """One address, with a second try if the site is briefly unavailable."""
+        for last_try in (False, True):
+            self._sleep(self.delay)
+            try:
+                r = self._fetch(url)
+                if last_try or (r.status != 429 and r.status < 500):
+                    return r
+            except (requests.RequestException, OSError):
+                if last_try:
+                    raise
 
     def _read_robots(self) -> None:
         root = f"{urlsplit(self.site.url).scheme}://{urlsplit(self.site.url).netloc}"
@@ -238,9 +241,7 @@ class SiteReader:
                 found[url] = when.group(1) if when else ""
         return sorted(found, key=lambda u: found[u], reverse=True)
 
-    def read(self, known_urls: Optional[list] = None) -> SiteRead:
-        """known_urls: pages stored earlier, so ones no longer linked are
-        checked too and removed if they are really gone."""
+    def read(self) -> SiteRead:
         out = SiteRead(self.site)
         try:
             self._read_robots()
@@ -265,7 +266,7 @@ class SiteReader:
 
         add(self.site.url)
         seen: set = set()           # pages read, after redirects
-        raw: list = []              # (url, title, heading, lines, size)
+        raw: list = []              # (url, title, heading, lines)
         pages = pdfs = 0
         first = True
         while queue:
@@ -274,7 +275,6 @@ class SiteReader:
             if (pdf and pdfs >= MAX_PDFS) or (not pdf and pages >= self.max_pages):
                 continue
             if not self._allowed(url):
-                out.gone.add(web_id(page_key(url)))
                 continue
             if pdf:
                 pdfs += 1
@@ -292,12 +292,8 @@ class SiteReader:
                     return out
                 continue
             key = page_key(r.url)
-            if key != page_key(url):
-                out.gone.add(web_id(page_key(url)))     # it now redirects
             if r.status != 200 or host_of(r.url) != self.site.host or key in seen \
                     or not _wanted(clean_url(r.url), self.site):
-                if key not in seen:
-                    out.gone.add(web_id(page_key(url)))
                 if first:
                     out.error = f"home page answered {r.status} at {r.url}"
                     return out
@@ -309,17 +305,13 @@ class SiteReader:
                 page = self._pdf_page(r, names.get(page_key(url), ""))
                 if page:
                     out.pages.append(page)
-                else:
-                    out.gone.add(web_id(key))
             elif "html" in r.content_type:
                 title, heading, lines, links = parse_html(r.body)
-                raw.append((clean_url(r.url), title, heading, lines, len(r.body)))
+                raw.append((clean_url(r.url), title, heading, lines))
                 for href, text in links:
                     add(urljoin(r.url, href), text)
             if first:
                 first = False
-                for u in known_urls or []:
-                    add(u)
                 for u in self._sitemap_urls():
                     add(u)
 
@@ -328,9 +320,7 @@ class SiteReader:
         page_titles = {p.title for p in out.pages if p.kind == "html"}
         for p in out.pages:
             if p.kind == "pdf" and p.title in page_titles:
-                p.title = _title(_name_from_file(p.url), self.site)
-        kept = {p.file_id for p in out.pages}
-        out.gone -= kept
+                p.title = _name_from_file(p.url)
         return out
 
     def _pdf_page(self, r: Response, link_text: str) -> Optional[Page]:
@@ -350,19 +340,17 @@ class SiteReader:
         # "Download" and "Click here" say nothing; the file's own name does.
         name = link_text if len(link_text.split()) >= 2 and len(link_text) <= 90 \
             and not re.search(r"\b(download|click|here|read more|learn more)\b", link_text, re.I) else _name_from_file(r.url)
-        return Page(web_id(page_key(r.url)), clean_url(r.url), _title(name, self.site), "pdf", sections,
-                    "h:" + hashlib.sha256(r.body).hexdigest()[:32], len(r.body))
+        return Page(clean_url(r.url), name, "pdf", sections)
 
     def _finish_html(self, raw: list, out: SiteRead) -> None:
         repeated = set()
         if len(raw) >= REPEATED_MIN_PAGES:
-            counts = Counter(line for _, _, _, lines, _ in raw for line in set(lines))
+            counts = Counter(line for _, _, _, lines in raw for line in set(lines))
             repeated = {line for line, n in counts.items() if n >= REPEATED_SHARE * len(raw)}
         # Campaign pages are often copies of one another: keep the first.
         texts: set = set()
-        titles = Counter(_short_title(t) for _, t, _, _, _ in raw)
-        for url, title, heading, lines, size in raw:
-            file_id = web_id(page_key(url))
+        titles = Counter(_short_title(t) for _, t, _, _ in raw)
+        for url, title, heading, lines in raw:
             path = urlsplit(url).path.strip("/")
             name = _short_title(title)
             if not path:
@@ -371,12 +359,9 @@ class SiteReader:
                 name = heading if 0 < len(heading) <= 90 else path.rsplit("/", 1)[-1].replace("-", " ").title()
             text = "\n".join(_without_repeated(lines, repeated))
             if len(text) < MIN_PAGE_CHARS or text in texts:
-                out.gone.add(file_id)
                 continue
             texts.add(text)
-            full = _title(name, self.site)
-            version = "h:" + hashlib.sha256(f"{full}\n{text}".encode("utf-8")).hexdigest()[:32]
-            out.pages.append(Page(file_id, url, full, "html", [(None, text)], version, size))
+            out.pages.append(Page(url, name, "html", [(None, text)]))
 
 
 def _name_from_file(url: str) -> str:
@@ -385,6 +370,3 @@ def _name_from_file(url: str) -> str:
     name = " ".join(re.sub(r"[-_]+", " ", stem).split())
     return name[:1].upper() + name[1:]
 
-
-def _title(name: str, site: Site) -> str:
-    return f"{name.replace('|', '-').strip()} | {site.label}"

@@ -28,6 +28,7 @@ from app.core.text import searchable_title
 from app.db.migrate import upgrade_database
 from app.db.schema import chunks, documents, sync_state
 from app.search.tokens import tokenize
+from app.web.common import WEB_FOLDER, split_web_pages
 
 logger = logging.getLogger(__name__)
 
@@ -232,7 +233,9 @@ class DocStore:
         with self.engine.connect() as conn:
             rows = conn.execute(
                 select(documents.c.file_id, documents.c.name, chunks.c.title)
-                .join(chunks, chunks.c.file_id == documents.c.file_id).distinct()).all()
+                .join(chunks, chunks.c.file_id == documents.c.file_id)
+                # Website passages are titled by page, not by document.
+                .where(~documents.c.folder.contains(WEB_FOLDER)).distinct()).all()
         stale = {}
         for r in rows:
             wanted = searchable_title(_clean_text(r.name))
@@ -288,7 +291,19 @@ class DocStore:
 
 def _passages_for(doc: dict, row: dict) -> list:
     """Rows for the chunks table. Uses the extractor's sections (pages,
-    slides) when the caller has them, otherwise the plain text."""
+    slides) when the caller has them, otherwise the plain text.
+
+    A "Website Information" document is cut page by page instead, each passage
+    titled with its page: otherwise one passage could mix two countries'
+    figures without saying which is which."""
+    web_pages = split_web_pages(row["text"])
+    if web_pages:
+        rows = []
+        for title, text in web_pages:
+            for p in chunk_sections([(title, _clean_text(text))]):
+                rows.append({"file_id": row["file_id"], "ordinal": len(rows), "title": title,
+                             "location": title, "text": p["text"]})
+        return rows
     sections = doc.get("sections") or [(None, row["text"])]
     sections = [(label, _clean_text(text)) for label, text in sections]
     title = searchable_title(row["name"])

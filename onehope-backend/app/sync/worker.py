@@ -35,8 +35,6 @@ from app.drive.reader import get_drive_service
 from app.drive.sync import ERROR_RETRY_HOURS, list_configured, listing_fingerprint, sync_from_env
 from app.search.embeddings import build_embedder
 from app.search.vectors import VectorStore
-from app.web.common import load_sites
-from app.web.sync import WebResult, is_due, remember, sync_websites
 from app.sync.steps import after_sync, clear_running, mark_running
 
 logger = logging.getLogger("app.sync")
@@ -78,18 +76,6 @@ def _settings_marker(settings: Settings) -> str:
     return f"{SEARCH_FORMAT}|{settings.embeddings}|{settings.embedding_model}|{settings.max_file_mb}"
 
 
-def _read_websites(store: DocStore, sites: list, vectors, embedder) -> WebResult:
-    try:
-        web = sync_websites(store, sites)
-    except Exception as e:
-        logger.error(f"Reading the websites failed: {e}")
-        return WebResult(failed_sites=[s.label for s in sites])
-    # Always tell the web server to reload: even when no page changed, the
-    # "last read" date shown with website answers did.
-    after_sync(store, True, vectors, embedder, first_run=True)
-    return web
-
-
 def main(argv=None, settings: Optional[Settings] = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s",
@@ -109,9 +95,7 @@ def main(argv=None, settings: Optional[Settings] = None) -> int:
         return 1
     fingerprint = listing_fingerprint(remote, _settings_marker(settings))
     previous = _load_state(settings.sync_state_file)
-    sites = load_sites(settings.websites_file)
-    web_due = full or is_due(sites, previous)
-    if can_skip(previous, fingerprint, full) and not web_due:
+    if can_skip(previous, fingerprint, full):
         logger.info(f"Drive unchanged since the last run ({len(remote)} files) — database not touched.")
         return 0
 
@@ -134,13 +118,7 @@ def main(argv=None, settings: Optional[Settings] = None) -> int:
     mark_running(store, full)
     try:
         result = sync_from_env(store, full=full, settings=settings, service=service, remote=remote)
-        # Drive files become searchable first: reading the websites is slower
-        # (some ask for a 10-second pause between pages) and must never hold
-        # them up or make the run fail.
         after_sync(store, result.changed or result.failed, vectors, embedder, first_run=True)
-        web_state = {k: previous[k] for k in ("web_sites", "web_next") if k in previous}
-        if web_due:
-            web_state = remember(sites, _read_websites(store, sites, vectors, embedder))
     except Exception as e:
         logger.error(f"Sync failed: {e}")
         return 1
@@ -152,7 +130,6 @@ def main(argv=None, settings: Optional[Settings] = None) -> int:
     if counts.get(ERROR):
         retry_after = (datetime.now(timezone.utc) + timedelta(hours=ERROR_RETRY_HOURS)).isoformat()
     _save_state(settings.sync_state_file, {"fingerprint": fingerprint, "retry_after": retry_after,
-                                           **web_state,
                                            "saved_at": datetime.now(timezone.utc).isoformat()})
 
     logger.info("=" * 60)

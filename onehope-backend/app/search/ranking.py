@@ -19,7 +19,8 @@ MAX_CHUNKS_PER_DOC = 2
 RRF_K = 60          # standard constant for reciprocal rank fusion
 
 
-def select_results(ranked_chunks: Iterable[dict], top_k: int = TOP_K_CHUNKS) -> list:
+def select_results(ranked_chunks: Iterable[dict], top_k: int = TOP_K_CHUNKS,
+                   per_document: int = MAX_CHUNKS_PER_DOC) -> list:
     """Takes passages best-first (each with text, file_name and doc_key) and
     returns up to top_k of them after applying the rules above. The input may
     be a lazy generator; it is only read as far as needed."""
@@ -33,7 +34,7 @@ def select_results(ranked_chunks: Iterable[dict], top_k: int = TOP_K_CHUNKS) -> 
             continue
         if first_file.setdefault(key, chunk["file_name"]) != chunk["file_name"]:
             continue
-        if per_doc[key] >= MAX_CHUNKS_PER_DOC:
+        if per_doc[key] >= per_document:
             continue
         seen_text.add(fingerprint)
         per_doc[key] += 1

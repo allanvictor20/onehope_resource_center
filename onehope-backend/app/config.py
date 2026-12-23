@@ -80,10 +80,6 @@ class Settings(BaseSettings):
     max_chars_per_doc: int = 400_000
     max_chars_per_sheet: int = 50_000
 
-    # ── Websites ─────────────────────────────────────────────────────────────
-    # The list of websites to read (see app/web/). Read by the sync worker only.
-    websites_file: str = str(BACKEND_DIR / "websites.txt")
-
     # ── Manual sync button when SYNC_MODE=external ───────────────────────────
     # Named SYNC_GITHUB_* because GitHub Actions sets its own GITHUB_WORKFLOW,
     # GITHUB_REF, … variables, which must never be mistaken for these.

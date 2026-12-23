@@ -1,23 +1,19 @@
 """Reading the OneHope and Affect Destiny websites (app/web/) and using them in answers."""
 
-import json
-from datetime import datetime, timedelta, timezone
+from datetime import date
+
+from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
 from app.chat import prepare_turn
-from app.core.text import searchable_title
+from app.db.schema import chunks
 from app.search.websites import prefers_websites
-from app.sync import worker
 from app.sync.steps import after_sync
-from app.sync.watch import pending_changes
-from app.web import sync as web_sync
-from app.web.common import Site, WEB_CHECKED_KEY, is_web_id, load_sites, read_on, web_id
+from app.web.common import WEB_FOLDER, Site, load_sites, split_web_pages
+from app.web.export import document_name, document_text
 from app.web.reader import Response, SiteReader, parse_html
-from app.web.sync import is_due, remember, sync_websites
-from tests.conftest import make_settings
-from tests.test_sync import LONG, FakeDrive, as_sections
-from app.drive import sync as drive_sync
 
 SITE = Site("https://example.org/", "Example website")
 BODY = "Affect Destiny works with churches in many countries to equip young people with Scripture. " * 3
@@ -66,7 +62,6 @@ def test_site_list_file(tmp_path):
     f.write_text("# note\n\nhttps://onehope.net/ | OneHope website\naffectdestiny.net\nhttps://www.onehope.net/x | again\nnot a site\n")
     assert load_sites(str(f)) == [Site("https://onehope.net/", "OneHope website"),
                                   Site("https://affectdestiny.net", "affectdestiny.net website")]
-    assert load_sites("") == [] and load_sites(str(tmp_path / "none.txt")) == []
 
 
 def test_the_real_site_list_is_valid():
@@ -89,8 +84,8 @@ def test_reads_linked_and_listed_pages_politely():
     read = fake.reader().read()
     assert {p.url for p in read.pages} == {"https://example.org/", "https://example.org/kenya",
                                           "https://example.org/hidden"}
-    assert {p.title for p in read.pages} == {"Home page | Example website", "Kenya | Example website",
-                                            "Hidden | Example website"}
+    assert {p.title for p in read.pages} == {"Home page", "Kenya",
+                                            "Hidden"}
     assert not any("Menu" in p.text or "Copyright" in p.text for p in read.pages)
     assert "/secret/a" not in fake.asked and "/privacy-policy" not in fake.asked      # robots.txt; legal page
     assert set(fake.slept) == {3.0}                                                    # the pause the site asks for
@@ -99,81 +94,7 @@ def test_reads_linked_and_listed_pages_politely():
 def test_page_limit_reads_home_page_links_first():
     fake = _site()
     assert {p.title for p in fake.reader(max_pages=2).read().pages} == {
-        "Home page | Example website", "Kenya | Example website"}
-
-
-def test_sync_adds_updates_and_removes_only_what_is_really_gone(make_store):
-    store, fake = make_store(), _site()
-    assert sync_websites(store, [SITE], lambda s: fake.reader(s)).added == 3
-    again = sync_websites(store, [SITE], lambda s: fake.reader(s))
-    assert (again.changed, again.unchanged) == (False, 3)
-
-    fake.pages["/kenya"] = _html("Kenya", BODY + "5,000 leaders trained in Kenya.")
-    fake.pages["/hidden"] = (404, "gone")
-    fake.pages["/sitemap.xml"] = (404, "")
-    r = sync_websites(store, [SITE], lambda s: fake.reader(s))
-    assert (r.added, r.updated, r.removed) == (0, 1, 1)
-    assert any("5,000" in (d["text"] or "") for d in store.all_documents())
-
-    # A slow page or a site that is down removes nothing.
-    fake.pages["/kenya"] = RuntimeError("timeout")
-    assert sync_websites(store, [SITE], lambda s: fake.reader(s)).removed == 0
-    fake.pages["/"] = (503, "down")
-    down = sync_websites(store, [SITE], lambda s: fake.reader(s))
-    assert down.failed_sites == ["Example website"] and len(store.snapshot()) == 2
-
-    assert sync_websites(store, [], None).removed == 2        # taken off the list
-    assert store.snapshot() == {}
-
-
-def test_when_websites_are_read():
-    now = datetime(2026, 12, 23, tzinfo=timezone.utc)
-    seen = remember([SITE], web_sync.WebResult(), now)
-    assert is_due([SITE], {}, now)
-    assert not is_due([SITE], seen, now + timedelta(hours=10))
-    assert is_due([SITE], seen, now + timedelta(hours=21))
-    assert is_due([SITE, Site("https://b.org", "B website")], seen, now)
-    assert is_due([], seen, now) and not is_due([], {}, now)
-    failed = remember([SITE], web_sync.WebResult(failed_sites=["Example website"]), now)
-    assert is_due([SITE], failed, now + timedelta(hours=7))
-
-
-def test_drive_sync_and_watcher_leave_website_pages_alone(make_store, monkeypatch):
-    store, drive = make_store(), FakeDrive()
-    monkeypatch.setattr(drive_sync, "extract_sections", as_sections(drive.extract))
-    sync_websites(store, [SITE], lambda s: _site().reader(s))
-    drive.add("a", "A.pdf", text=LONG)
-    from tests.test_sync import sync
-    assert sync(store, drive).removed == 0
-    assert sum(is_web_id(f) for f in store.snapshot()) == 3
-    known = store.metadata()
-    drive_only = [k for k in known if not is_web_id(k["file_id"])]
-    assert not any(pending_changes(drive_only, known).values())     # or it would start a sync every few minutes
-
-
-def test_worker_reads_websites_daily_and_survives_failures(tmp_path, monkeypatch):
-    drive = FakeDrive()
-    monkeypatch.setattr(drive_sync, "extract_sections", as_sections(drive.extract))
-    monkeypatch.setattr(worker, "get_drive_service", lambda *a: drive)
-    drive.add("a", "A.pdf", text=LONG)
-    listing = tmp_path / "websites.txt"
-    listing.write_text("https://example.org/ | Example website")
-    runs = []
-    monkeypatch.setattr(worker, "sync_websites", lambda store, sites: runs.append(1) or web_sync.WebResult())
-    state = tmp_path / "s.json"
-    settings = make_settings(drive_folder_id="root", database_url=f"sqlite:///{tmp_path / 'w.db'}",
-                             sync_state_file=str(state), websites_file=str(listing))
-    assert worker.main([], settings=settings) == 0 and runs == [1]
-    assert worker.main([], settings=settings) == 0 and runs == [1]            # not due, Drive unchanged
-    drive.add("b", "B.pdf", text=LONG)
-    assert worker.main([], settings=settings) == 0 and runs == [1]            # Drive changed, sites not due
-    assert "web_next" in json.loads(state.read_text())
-
-    def broken(store, sites):
-        raise RuntimeError("no network")
-    monkeypatch.setattr(worker, "sync_websites", broken)
-    listing.write_text("https://example.org/ | Renamed website")
-    assert worker.main([], settings=settings) == 0                            # the Drive sync still succeeds
+        "Home page", "Kenya"}
 
 
 @pytest.mark.parametrize("question,websites", [
@@ -190,25 +111,43 @@ def test_which_questions_look_at_the_websites_first(question, websites):
     assert prefers_websites(question) is websites
 
 
-def test_answers_use_the_website_first_and_say_when_it_was_read(services):
+DAY = date(2026, 12, 23)
+
+
+def _add_website_document(services):
+    figures = {"Uganda": "30,565,654", "Kenya": "32,166,988"}
+    pages = [SimpleNamespace(title=c, url=f"https://example.org/{c.lower()}",
+                             text=f"{c} facts.\n{n}\nYoung people reached\n" + "Churches serve families here. " * 30)
+             for c, n in figures.items()]
     store = services.library.store
-    store.upsert({"file_id": web_id("example.org/facts"), "name": "Fast Facts | Example website",
-                  "folder": SITE.folder, "drive_url": "https://example.org/facts", "mime_type": "text/html",
-                  "modified_time": "h:1", "status": "indexed",
-                  "text": "OneHope has reached more than 2 billion children in 160 languages. " * 5})
-    store.set_state(WEB_CHECKED_KEY, json.dumps({"Example website": "2026-12-23T10:00:00+00:00"}))
+    store.upsert({"file_id": "webdoc", "name": document_name("Example website", DAY), "folder": WEB_FOLDER,
+                  "drive_url": "https://docs.google.com/document/d/webdoc_123456789012345/edit",
+                  "mime_type": "application/vnd.google-apps.document", "modified_time": "1", "status": "indexed",
+                  "text": "\ufeff" + document_text("Example website", pages, DAY).replace("\n", "\r\n")})
     after_sync(store, True)
     services.library.refresh()
-    turn = prepare_turn("How many children has OneHope reached?", [], services.library)
-    assert turn.sources[0]["drive_url"] == "https://example.org/facts"
-    assert turn.sources[0]["location"] == "read 23 Dec 2026"
-    assert "[From: Fast Facts | Example website — read 23 Dec 2026]" in turn.context_block
-    assert read_on({}, SITE.folder) == "" and read_on({"Example website": "x"}, SITE.folder) == ""
+    return store
 
 
-def test_site_name_does_not_count_as_a_page_title_word():
-    assert searchable_title("Uganda | Affect Destiny website") == "Uganda"
-    assert searchable_title("Plan | 2026.pdf") == "Plan | 2026"
+def test_website_documents_are_split_page_by_page(services):
+    store = _add_website_document(services)
+    with store.engine.connect() as conn:
+        rows = conn.execute(select(chunks).where(chunks.c.file_id == "webdoc")).all()
+    assert {r.location for r in rows} == {"Uganda", "Kenya"} == {r.title for r in rows}
+    for r in rows:
+        assert ("32,166,988" in r.text) <= (r.location == "Kenya")      # never under the wrong country
+        assert ("30,565,654" in r.text) <= (r.location == "Uganda")
+    assert store.refresh_chunk_titles() == 0                            # and the page titles stay
+    assert split_web_pages("An ordinary document about web pages") == []
+
+
+def test_answers_use_the_website_information_first(services):
+    before = prepare_turn("How many young people has Kenya reached?", [], services.library)
+    assert not any(WEB_FOLDER in s["folder"] for s in before.sources)   # nothing breaks before the folder exists
+    _add_website_document(services)
+    turn = prepare_turn("How many young people have been reached in Kenya?", [], services.library)
+    assert turn.sources[0]["file_name"] == "Example website (read 23 Dec 2026)"
+    assert "[From: Example website (read 23 Dec 2026)" in turn.context_block and "32,166,988" in turn.context_block
 
 
 def test_clutter_is_left_out():

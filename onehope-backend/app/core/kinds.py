@@ -10,7 +10,6 @@ import re
 _KIND_BY_MIME_PREFIX = {"video/": "video", "audio/": "audio", "image/": "image"}
 _KIND_BY_MIME = {
     "application/pdf": "PDF document",
-    "text/html": "website page",
     "application/vnd.google-apps.document": "Google Doc",
     "application/vnd.google-apps.presentation": "slides",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": "slides",
