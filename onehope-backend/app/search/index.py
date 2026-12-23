@@ -33,7 +33,8 @@ import numpy as np
 
 from app.core.chunking import _chunk_ranges
 from app.core.text import doc_key, fix_mojibake, searchable_title
-from app.search.ranking import TOP_K_CHUNKS, select_results
+from app.search.ranking import MAX_CHUNKS_PER_DOC, TOP_K_CHUNKS, select_results
+from app.web.common import WEB_FOLDER
 from app.search.tokens import STOP_WORDS, _TOKEN_RE, _strip_accents, tokenize
 
 MIN_SCORE = 0.03
@@ -286,10 +287,14 @@ class SearchIndex:
         best = set(idx[np.argsort(-scores, kind="stable")[:limit]].tolist())
         return [self.chunk(int(i)) for i in idx if int(i) in best]
 
-    def search(self, query: str, top_k: int = TOP_K_CHUNKS) -> list:
+    def search(self, query: str, top_k: int = TOP_K_CHUNKS, websites: bool = False) -> list:
         if not self.ready or not query.strip():
             return []
         scores = self.scores(query)
+        if websites:
+            in_folder = np.array([WEB_FOLDER in f for f in self.doc_folders], dtype=np.float32)
+            scores = scores * in_folder[self.chunk_doc]
         candidates = np.flatnonzero(scores >= MIN_SCORE)
         candidates = candidates[np.argsort(-scores[candidates], kind="stable")]
-        return select_results((self.chunk(i, float(scores[i])) for i in candidates), top_k)
+        return select_results((self.chunk(i, float(scores[i])) for i in candidates), top_k,
+                              per_document=top_k if websites else MAX_CHUNKS_PER_DOC)

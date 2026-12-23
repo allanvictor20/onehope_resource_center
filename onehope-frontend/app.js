@@ -524,7 +524,11 @@ function formatText(text) {
     const line = raw.trim();
     const bullet = line.match(/^[-•*]\s+(.*)$/);
     const numbered = line.match(/^\d+[.)]\s+(.*)$/);
-    if (bullet || numbered) {
+    const heading = line.match(/^#{1,4}\s+(.*?)\s*#*$/);
+    if (heading) {
+      closeList();
+      html += `<h4>${_inlineMarkdown(heading[1])}</h4>`;
+    } else if (bullet || numbered) {
       const type = bullet ? 'ul' : 'ol';
       if (listType !== type) { closeList(); html += `<${type}>`; listType = type; }
       html += `<li>${_inlineMarkdown((bullet || numbered)[1])}</li>`;

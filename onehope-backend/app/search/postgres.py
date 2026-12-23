@@ -36,7 +36,8 @@ from sqlalchemy.engine import Engine
 
 from app.search.index import TermCorrector
 from app.search.tokens import _strip_accents
-from app.search.ranking import TOP_K_CHUNKS, reciprocal_rank_fusion, select_results
+from app.search.ranking import MAX_CHUNKS_PER_DOC, TOP_K_CHUNKS, reciprocal_rank_fusion, select_results
+from app.web.common import WEB_FOLDER
 from app.search.vectors import VectorStore, passage_dict
 
 logger = logging.getLogger(__name__)
@@ -108,14 +109,14 @@ class PostgresSearch:
         return groups[:MAX_QUERY_TERMS]
 
     def keyword(self, query: str, limit: int = KEYWORD_CANDIDATES, alternatives: Optional[dict] = None,
-                file_id: Optional[str] = None) -> list:
+                file_id: Optional[str] = None, websites: bool = False) -> list:
         if not query.strip() or not self.total_chunks:
             return []
         with self.engine.connect() as conn:
             groups = self._term_groups(conn, query, alternatives or {})
             if not groups:
                 return []
-            params, weights, parts, matchers = {"n": limit, "f": file_id}, [], [], []
+            params, weights, parts, matchers = {"n": limit, "f": file_id, "web": f"%{WEB_FOLDER}%"}, [], [], []
             for i, group in enumerate(groups):
                 names = []
                 for j, lexeme in enumerate(group):
@@ -138,11 +139,12 @@ class PostgresSearch:
                              f" + {REPEAT_BONUS} * ts_rank(CAST('{{0,0,1,1}}' AS float4[]), c.tsv, {q}))")
             if not parts:
                 return []
+            only = "AND c.file_id = :f" if file_id else "AND d.folder LIKE :web" if websites else ""
             rows = conn.execute(text(f"""
                 SELECT c.id AS chunk_id, c.text, c.location, d.name, d.drive_url, d.folder,
                        ({' + '.join(parts)}) AS score
                 FROM chunks c JOIN documents d ON d.file_id = c.file_id
-                WHERE c.tsv @@ ({' || '.join(matchers)}) {"AND c.file_id = :f" if file_id else ""}
+                WHERE c.tsv @@ ({' || '.join(matchers)}) {only}
                 ORDER BY score DESC, c.id
                 LIMIT :n
             """), params).all()
@@ -155,11 +157,13 @@ class PostgresSearch:
             out.append(item)
         return out
 
-    def meaning(self, query: str, limit: int = VECTOR_CANDIDATES, file_id: Optional[str] = None) -> list:
+    def meaning(self, query: str, limit: int = VECTOR_CANDIDATES, file_id: Optional[str] = None,
+                websites: bool = False) -> list:
         if not self.meaning_search_on:
             return []
         try:
-            return self.vectors.search(self.embedder.embed_query(query), limit, file_id=file_id)
+            return self.vectors.search(self.embedder.embed_query(query), limit, file_id=file_id,
+                                       **({"websites": True} if websites else {}))
         except Exception as e:
             # Never let meaning search break an answer; keyword results still stand.
             logger.error(f"Meaning search failed, using keyword results only: {e}")
@@ -186,14 +190,16 @@ class PostgresSearch:
             return passages[:limit]
         return [p for p in passages if p["chunk_id"] in chosen]
 
-    def search(self, query: str, top_k: int = TOP_K_CHUNKS) -> list:
+    def search(self, query: str, top_k: int = TOP_K_CHUNKS, websites: bool = False) -> list:
+        """The best passages for a question; websites=True looks only in the
+        Website Information folder, where one document holds a whole site."""
         if not query.strip():
             return []
         t0 = time.time()
-        keyword = self.keyword(query, alternatives=self.corrector.alternatives(query))
-        meaning = self.meaning(query)
+        keyword = self.keyword(query, alternatives=self.corrector.alternatives(query), websites=websites)
+        meaning = self.meaning(query, websites=websites)
         ranked = reciprocal_rank_fusion(keyword, meaning) if meaning else keyword
-        results = select_results(ranked, top_k)
+        results = select_results(ranked, top_k, per_document=top_k if websites else MAX_CHUNKS_PER_DOC)
         logger.info(f"Search: {len(keyword)} keyword + {len(meaning)} meaning candidates → "
                     f"{len(results)} passages ({(time.time() - t0) * 1000:.0f} ms)")
         return results

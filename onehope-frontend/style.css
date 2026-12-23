@@ -340,6 +340,8 @@ body {
   box-shadow: var(--shadow-sm);
   word-break: break-word;
 }
+.msg-ai-bubble h4 { margin: 14px 0 6px; font-size: 1em; font-weight: 700; color: var(--navy); }
+.msg-ai-bubble h4:first-child { margin-top: 0; }
 .msg-ai-bubble p { margin-bottom: 8px; }
 .msg-ai-bubble p:last-child { margin-bottom: 0; }
 .msg-ai-bubble strong { font-weight: 600; color: var(--navy); }

@@ -27,6 +27,7 @@ from app.drive.sheet import fetch_sheet, sheet_to_catalog
 from app.memutil import release_memory, rss_mb
 from app.search.catalog import Catalog
 from app.search.index import SearchIndex
+from app.web.common import WEB_FOLDER
 from app.search.postgres import VOCABULARY_KEY, PostgresSearch
 
 logger = logging.getLogger(__name__)
@@ -113,10 +114,14 @@ class Library:
 
     # ── searching ─────────────────────────────────────────────────────────────
 
-    def search(self, query: str) -> list:
+    def search(self, query: str, websites: bool = False) -> list:
         if self.mode == "memory":
-            return self.index.search(query)
-        return self.pg.search(query)
+            return self.index.search(query, websites=websites)
+        return self.pg.search(query, websites=websites)
+
+    @property
+    def has_websites(self) -> bool:
+        return any(WEB_FOLDER in (d.get("folder") or "") for d in self.doc_meta)
 
     def document_passages(self, file_id: str, query: str, limit: int, overview: bool) -> list:
         if self.mode == "memory":

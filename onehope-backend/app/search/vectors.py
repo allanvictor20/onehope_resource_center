@@ -19,6 +19,7 @@ from typing import Optional
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
+from app.web.common import WEB_FOLDER
 from app.core.text import doc_key, fix_mojibake
 
 logger = logging.getLogger(__name__)
@@ -97,9 +98,14 @@ class VectorStore:
         with self.engine.connect() as conn:
             return int(conn.execute(text(f"SELECT count(*) FROM {TABLE}")).scalar_one())
 
-    def search(self, query_vector, limit: int = 40, file_id: Optional[str] = None) -> list:
-        """Passages closest in meaning, best first (optionally from one file only)."""
-        only = "WHERE c.file_id = :f" if file_id else ""
+    def search(self, query_vector, limit: int = 40, file_id: Optional[str] = None,
+               websites: bool = False) -> list:
+        """Passages closest in meaning, best first (optionally from one file,
+        or from the Website Information folder only)."""
+        only = "WHERE c.file_id = :f" if file_id else "WHERE d.folder LIKE :web" if websites else ""
+        # The index finds the nearest passages first and filters afterwards, so
+        # it could miss most of a small group. "+ 0" compares them all instead.
+        exact = " + 0" if only else ""
         with self.engine.connect() as conn:
             rows = conn.execute(text(f"""
                 SELECT c.id AS chunk_id, c.text, c.location, d.name, d.drive_url, d.folder,
@@ -108,9 +114,9 @@ class VectorStore:
                 JOIN chunks c ON c.id = e.chunk_id
                 JOIN documents d ON d.file_id = c.file_id
                 {only}
-                ORDER BY e.embedding <=> CAST(:q AS vector)
+                ORDER BY (e.embedding <=> CAST(:q AS vector)){exact}
                 LIMIT :n
-            """), {"q": _vector_literal(query_vector), "n": limit, "f": file_id}).all()
+            """), {"q": _vector_literal(query_vector), "n": limit, "f": file_id, "web": f"%{WEB_FOLDER}%"}).all()
         return [passage_dict(r) for r in rows]
 
 
