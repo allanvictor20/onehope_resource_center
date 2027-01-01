@@ -20,6 +20,7 @@ jobs:
         working-directory: onehope-backend
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       EMBEDDINGS: local
       SYNC_MODE: external
     steps:
