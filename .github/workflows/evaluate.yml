@@ -14,7 +14,7 @@ on:
 jobs:
   evaluate:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: onehope-backend
@@ -41,5 +41,5 @@ jobs:
             echo "::error::The DATABASE_URL secret is not set."
             exit 1
           fi
-          python -m scripts.evaluate_search eval/questions.csv --compare 2>/dev/null | tee result.txt
+          python -m scripts.try_rerankers 2>&1 | tee result.txt
           { echo '## Search evaluation'; echo '```'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
