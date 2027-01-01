@@ -9,7 +9,7 @@ from scripts.evaluate_search import evaluate, library_names, load_questions
 logging.disable(logging.CRITICAL)
 st = get_settings(); print("key present:", bool(st.groq_api_key))
 svc = build_services(st); lib = svc.library; lib.refresh()
-qs = load_questions("eval/questions.csv"); names = library_names(lib)
+qs = load_questions("eval/new_questions.csv"); names = library_names(lib)
 def line(tag, r): print(f"{tag:22} top1 {r.hits[1]}/{r.total} top3 {r.hits[3]} top6 {r.hits[6]} mrr {sum(r.reciprocal_ranks)/r.total:.3f}", flush=True)
 base = evaluate(qs, lib, names); line("no re-ranking", base)
 real = GroqReranker(svc.llm, "openai/gpt-oss-20b")
