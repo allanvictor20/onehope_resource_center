@@ -20,6 +20,7 @@ from app.library import Library
 from app.llm.groq import LLM
 from app.search.embeddings import build_embedder
 from app.search.vectors import VectorStore
+from app.search.rerank import GroqReranker
 from app.sync.runner import SyncRunner
 from app.sync.watch import DriveWatcher
 
@@ -100,13 +101,16 @@ def build_services(settings: Settings, store: Optional[DocStore] = None, llm: Op
                 embedder, vectors = None, None
 
     library = Library(store, settings, vectors, embedder)
+    llm = llm or LLM(settings)
+    if settings.rerank_model and settings.groq_api_key and library.pg is not None:
+        library.pg.reranker = GroqReranker(llm, settings.rerank_model)
     return Services(
         drive_watcher=DriveWatcher(settings, lambda: library.doc_meta),
         settings=settings,
         store=store,
         library=library,
         sync=SyncRunner(store, library, settings, vectors, embedder),
-        llm=llm or LLM(settings),
+        llm=llm,
         chats=ChatStore(store.engine) if settings.store_conversations else None,
         embedder=embedder,
         vectors=vectors,

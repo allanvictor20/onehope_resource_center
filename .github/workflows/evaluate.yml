@@ -14,13 +14,12 @@ on:
 jobs:
   evaluate:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: onehope-backend
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
-      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       EMBEDDINGS: local
       SYNC_MODE: external
     steps:
@@ -42,5 +41,5 @@ jobs:
             echo "::error::The DATABASE_URL secret is not set."
             exit 1
           fi
-          python -m scripts.try_rerankers 2>&1 | tee result.txt
+          python -m scripts.evaluate_search eval/questions.csv --compare 2>/dev/null | tee result.txt
           { echo '## Search evaluation'; echo '```'; cat result.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

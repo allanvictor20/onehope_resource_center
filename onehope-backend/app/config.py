@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # full questions before searching. Empty string turns rewriting off.
     query_rewrite_model: str = "openai/gpt-oss-20b"
 
+    # Model that re-orders search results by how well they answer the question
+    # (see app/search/rerank.py). Empty string turns it off.
+    rerank_model: str = ""
+
     # ── Google sign-in ───────────────────────────────────────────────────────
     google_client_id: str = ""
     allowed_domain: str = ""
