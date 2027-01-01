@@ -186,6 +186,7 @@ sign in. Let staff know that questions are stored so answers can be improved; se
 | `SYNC_MODE` | optional | `inline` (default) or `external` — see above |
 | `EMBEDDINGS` | optional | `off` (default) or `local` — search by meaning (needs Postgres) |
 | `STORE_CONVERSATIONS` | optional | `true` (default) saves chats and feedback on the server |
+| `RERANK_MODEL` | optional | A Groq model, e.g. `openai/gpt-oss-20b`, that re-orders search results by how well they answer the question. Empty = off. Uses one extra Groq request per question; if Groq is busy the ordinary order is kept |
 | `SYNC_GITHUB_TOKEN`, `SYNC_GITHUB_REPO` | recommended with `SYNC_MODE=external` | Let the server start the GitHub sync as soon as Drive changes, and enable the admin sync button |
 | `DRIVE_WATCH_SECONDS` | optional | How often (at most) the server lists Drive while the app is in use (default `120`; `0` = off) |
 | `SHEET_CSV_URL` | optional | Resource sheet CSV, for extra search details (or as the file list if `DRIVE_FOLDER_ID` is unset) |

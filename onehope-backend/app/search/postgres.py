@@ -54,6 +54,7 @@ class PostgresSearch:
     def __init__(self, engine: Engine, vectors: Optional[VectorStore] = None, embedder=None):
         self.engine = engine
         self.vectors = vectors
+        self.reranker = None
         self.embedder = embedder
         self.corrector = TermCorrector()
         self.total_chunks = 0
@@ -200,6 +201,8 @@ class PostgresSearch:
                                alternatives=self.corrector.alternatives(query), websites=websites)
         meaning = self.meaning(query, limit=max(VECTOR_CANDIDATES, top_k), websites=websites)
         ranked = reciprocal_rank_fusion(keyword, meaning) if meaning else keyword
+        if self.reranker is not None and not websites:
+            ranked = self.reranker.rerank(query, ranked)
         results = select_results(ranked, top_k, per_document=top_k if websites else MAX_CHUNKS_PER_DOC)
         logger.info(f"Search: {len(keyword)} keyword + {len(meaning)} meaning candidates → "
                     f"{len(results)} passages ({(time.time() - t0) * 1000:.0f} ms)")
